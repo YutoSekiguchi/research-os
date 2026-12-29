@@ -2,7 +2,40 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 const read = (file) => fs.readFileSync(join('docs', file))
+const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+const applicable = [...Object.keys(pkg.dependencies), 'scheduler'].sort()
+const notices = []
+for (const name of applicable) {
+  const dir = join('node_modules', name)
+  const meta = JSON.parse(fs.readFileSync(join(dir, 'package.json'), 'utf8'))
+  const license = fs
+    .readFileSync(join(dir, 'LICENSE'), 'utf8')
+    .trim()
+    .replace(/[ \t]+\n/g, '\n')
+  notices.push(name + ' ' + meta.version + '\n\n' + license)
+}
+if (pkg.dependencies['pdfjs-dist']) {
+  for (const dir of ['cmaps', 'standard_fonts', 'wasm']) {
+    const base = join('node_modules', 'pdfjs-dist', dir)
+    for (const item of fs
+      .readdirSync(base)
+      .sort()
+      .filter((x) => x.startsWith('LICENSE'))) {
+      const value = fs
+        .readFileSync(join(base, item), 'utf8')
+        .trim()
+        .replace(/[ \t]+\n/g, '\n')
+      notices.push('pdfjs-dist/' + dir + '/' + item + '\n\n' + value)
+    }
+  }
+}
+fs.writeFileSync(
+  'docs/THIRD_PARTY_NOTICES.txt',
+  notices.join('\n\n----------------------------\n\n') + '\n',
+)
 const files = [
+  ...(fs.existsSync('docs/apps.html') ? ['apps.html'] : []),
+  ...fs.readdirSync('docs').filter((f) => /^pdf-(?:cmaps|fonts|images)\.zip$/.test(f)),
   'index.html',
   'manifest.webmanifest',
   'icon.svg',

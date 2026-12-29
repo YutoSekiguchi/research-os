@@ -1,7 +1,5 @@
-import { useFinder } from './ui'
-import { useState as S, useEffect as E, useMemo as M, useRef as R } from 'react'
-import { createRoot } from 'react-dom/client'
 import {
+  useFinder,
   Boundary,
   Workspace,
   Dialog,
@@ -14,13 +12,13 @@ import {
   Blank,
   Switches,
   SearchBox,
-  FileBtn,
   Meter,
-  useKeys,
   useApp,
   form,
   required,
 } from './ui'
+import { useState, useEffect } from 'react'
+import { createRoot } from 'react-dom/client'
 import {
   uid,
   localDay,
@@ -31,13 +29,9 @@ import {
   safeURL,
   download,
   csv,
-  textOf,
   replaceBy,
-  clamp,
-  repoLink,
 } from './data'
 import './app.css'
-
 import {
   Sun,
   Layers3,
@@ -51,10 +45,8 @@ import {
   Pencil,
   Trash2,
   Download,
-  CheckCheck,
   Star,
   CalendarPlus,
-  Milestone,
   NotebookPen,
   ChevronLeft,
   ChevronRight,
@@ -63,7 +55,19 @@ import {
   Pause,
   Square,
 } from 'lucide-react'
-import { phases, demo, empty, validate, upcoming, asCalendar, schedule } from './model.js'
+import {
+  phases,
+  demo,
+  empty,
+  validate,
+  upcoming,
+  asCalendar,
+  schedule,
+  dossier,
+  elapsed,
+  flipTimer,
+  writeSession,
+} from './model.js'
 const nav = [
   ['today', '今日', Sun],
   ['projects', '研究', Layers3],
@@ -88,17 +92,21 @@ const guide = [
 ]
 const privacy = 'リンク先を開く場合を除き、研究データを外部に送信しません。'
 const states = ['未対応', '修正中', '確認待ち', '完了']
-const labels = { projects: '研究', tasks: 'タスク', reviews: '査読コメント', notes: '作業ログ' }
+const labels = {
+  projects: '研究',
+  tasks: 'タスク',
+  reviews: '査読コメント',
+  notes: '作業ログ',
+}
 const dueBadge = (d) => (
   <Tag tone={!d ? 'gray' : daysLeft(d) < 0 ? 'red' : daysLeft(d) < 2 ? 'amber' : ''}>{countdown(d)}</Tag>
 )
-import { dossier, elapsed, flipTimer, writeSession } from './model'
 function FocusBar({ task, timer, set, stop }) {
-  const [now, nowIs] = S(Date.now)
-  E(() => {
-    nowIs(Date.now())
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    setNow(Date.now())
     if (timer.start === null) return
-    const id = setInterval(() => nowIs(Date.now()), 500)
+    const id = setInterval(() => setNow(Date.now()), 500)
     return () => clearInterval(id)
   }, [timer])
   const secs = elapsed(timer, now)
@@ -119,7 +127,12 @@ function FocusBar({ task, timer, set, stop }) {
         <div className="row tight">
           <Btn
             icon={paused ? Play : Pause}
-            onClick={() => set((prev) => ({ ...prev, timer: flipTimer(prev.timer) }))}
+            onClick={() =>
+              set((prev) => ({
+                ...prev,
+                timer: flipTimer(prev.timer),
+              }))
+            }
           >
             {paused ? '再開' : '一時停止'}
           </Btn>
@@ -135,59 +148,82 @@ function FocusBar({ task, timer, set, stop }) {
 }
 function App() {
   const { page, go, data: d, set, notify } = useApp(),
-    [filter, F] = S(''),
-    [detail, D] = S(''),
-    [query, Q] = S(''),
-    [show, H] = S('open'),
-    [modal, A] = S(null),
-    [day, B] = S(''),
-    [week, W] = S(0),
-    [plan, P] = S(false),
-    [phase, U] = S('着想'),
-    [due, T] = S('')
+    [filter, setFilter] = useState(''),
+    [detail, setDetail] = useState(''),
+    [query, setQuery] = useState(''),
+    [show, setShow] = useState('open'),
+    [modal, setModal] = useState(null),
+    [day, setDay] = useState(''),
+    [week, setWeek] = useState(0),
+    [plan, setPlan] = useState(false),
+    [phase, setPhase] = useState('着想'),
+    [due, setDue] = useState('')
   const project = (id) => d.projects.find((p) => p.id === id)
   const selected = project(detail)
   const active = d.projects.filter((p) => p.phase !== '完了')
-  const [budget, slot] = S(0)
-  const [reviewTime, finishDialog] = S(null)
+  const [budget, setBudget] = useState(0)
+  const [reviewTime, setReviewTime] = useState(null)
   const focus = d.tasks.find((t) => t.id === d.timer?.task)
   function startTime(t) {
     if (d.timer) return
-    set({ ...d, timer: { task: t.id, start: Date.now(), elapsed: 0 } })
-    window.scrollTo({ top: 0 })
+    set({
+      ...d,
+      timer: {
+        task: t.id,
+        start: Date.now(),
+        elapsed: 0,
+      },
+    })
+    window.scrollTo({
+      top: 0,
+    })
   }
   function stopTime(done) {
     if (!d.timer) return
     const frozen = d.timer.start === null ? d.timer : flipTimer(d.timer)
-    if (frozen !== d.timer) set({ ...d, timer: frozen })
-    finishDialog({ task: frozen.task, seconds: Math.round(frozen.elapsed), done })
+    if (frozen !== d.timer)
+      set({
+        ...d,
+        timer: frozen,
+      })
+    setReviewTime({
+      task: frozen.task,
+      seconds: Math.round(frozen.elapsed),
+      done,
+    })
   }
   const pending = upcoming(d),
     fits = pending.filter((t) => !budget || t.minutes <= budget),
     next = fits[0]
   const resume = next && d.notes.find((x) => x.pid === next.pid)
   const left = d.reviews.filter((r) => r.state !== '完了')
-  E(() => {
-    F('')
-    if (page !== 'projects') D('')
-    Q('')
-    H('open')
-    B('')
-    W(0)
+  useEffect(() => {
+    setFilter('')
+    if (page !== 'projects') setDetail('')
+    setQuery('')
+    setShow('open')
+    setDay('')
+    setWeek(0)
   }, [page])
-  E(() => {
-    if (detail && !selected) D('')
-    if (filter && !project(filter)) F('')
-  }, [d])
+  useEffect(() => {
+    if (detail && !selected) setDetail('')
+    if (filter && !d.projects.some((x) => x.id === filter)) setFilter('')
+  }, [d.projects, filter, detail, selected])
   function open(k, row = {}, pid = '') {
     if (!d.projects.length && k !== 'projects') {
       notify('まず研究を1つ登録しましょう')
       k = 'projects'
     }
-    P(false)
-    T(row.due || '')
-    U(row.phase || phases[0])
-    A({ k, row: { pid: pid || detail || filter || active[0]?.id || d.projects[0]?.id, ...row } })
+    setPlan(false)
+    setDue(row.due || '')
+    setPhase(row.phase || phases[0])
+    setModal({
+      k,
+      row: {
+        pid: pid || detail || filter || active[0]?.id || d.projects[0]?.id,
+        ...row,
+      },
+    })
   }
   const { k, row } = modal || {}
   function remove() {
@@ -197,18 +233,26 @@ function App() {
       )
     )
       return
-    const data = { ...d, [k]: d[k].filter((r) => r.id !== row.id) }
+    const data = {
+      ...d,
+      [k]: d[k].filter((r) => r.id !== row.id),
+    }
     if (k === 'projects')
       for (const key of ['tasks', 'reviews', 'notes'])
         data[key] = data[key].filter((r) => r.pid !== row.id)
     if (data.timer && !data.tasks.some((t) => t.id === data.timer.task)) data.timer = null
     set(data)
-    A(null)
+    setModal(null)
     notify('削除しました。上部の矢印から元に戻せます')
   }
   const submit = (fd) => {
     const fields = form(fd)
-    const obj = { ...row, ...fields, id: row.id || uid(), title: required(fields.title) }
+    const obj = {
+      ...row,
+      ...fields,
+      id: row.id || uid(),
+      title: required(fields.title),
+    }
     if (k === 'projects') {
       delete obj.pid
       obj.links = fields.links
@@ -218,18 +262,28 @@ function App() {
           const parts = s.split('|')
           const url = safeURL(parts.pop().trim())
           if (!url) throw Error('関連リンクには http または https のURLを指定してください。')
-          return { label: parts.join('|').trim() || new URL(url).hostname, url }
+          return {
+            label: parts.join('|').trim() || new URL(url).hostname,
+            url,
+          }
         })
     }
     if (k === 'tasks')
-      Object.assign(obj, { minutes: Number(fields.minutes), star: fd.has('star'), done: fd.has('done') })
+      Object.assign(obj, {
+        minutes: Number(fields.minutes),
+        star: fd.has('star'),
+        done: fd.has('done'),
+      })
     if (k === 'tasks' && row.id && row.id === focus?.id && obj.done)
       throw Error('時間を計測中です。「止めて記録」から完了にしてください。')
     if (k === 'notes') {
       obj.at = row.at || new Date().toISOString()
       if (row.title !== obj.title) delete obj.fromTask
     }
-    const data = { ...d, [k]: replaceBy(d[k], obj) }
+    const data = {
+      ...d,
+      [k]: replaceBy(d[k], obj),
+    }
     if (k === 'tasks' && obj.done !== !!row.done) {
       data.notes = obj.done
         ? [
@@ -247,7 +301,10 @@ function App() {
     if (k === 'projects' && plan) {
       const gen = schedule(obj.due, obj.phase)
         .filter((t) => !data.tasks.some((v) => v.pid === obj.id && v.title === t.title))
-        .map((t) => ({ ...t, pid: obj.id }))
+        .map((t) => ({
+          ...t,
+          pid: obj.id,
+        }))
       data.tasks = [...gen, ...d.tasks]
     }
     if (k === 'notes' && fields.nextTask) {
@@ -265,15 +322,15 @@ function App() {
       delete obj.nextDue
     }
     set(data)
-    A(null)
+    setModal(null)
     notify(labels[k] + 'を保存しました')
     if (k === 'tasks' && page === 'today') {
-      slot(0)
-      B('')
+      setBudget(0)
+      setDay('')
     }
-    if (k === 'projects' && page === 'projects') D(obj.id)
-    if (k !== 'projects' && filter && obj.pid !== filter) F('')
-    if (k === 'tasks' && show === 'done' && !obj.done) H('open')
+    if (k === 'projects' && page === 'projects') setDetail(obj.id)
+    if (k !== 'projects' && filter && obj.pid !== filter) setFilter('')
+    if (k === 'tasks' && show === 'done' && !obj.done) setShow('open')
   }
   const done = (t) => {
     if (focus?.id === t.id) return stopTime(true)
@@ -286,7 +343,10 @@ function App() {
     }
     set({
       ...d,
-      tasks: replaceBy(d.tasks, { ...t, done: !t.done }),
+      tasks: replaceBy(d.tasks, {
+        ...t,
+        done: !t.done,
+      }),
       notes: t.done ? d.notes.filter((n) => n.fromTask !== t.id) : [note, ...d.notes],
     })
     notify(t.done ? '未完了に戻しました' : '完了にしました')
@@ -329,7 +389,10 @@ function App() {
         ...d.tasks.filter(test),
         ...d.projects
           .filter((x) => x.phase !== '完了' && (!filter || x.id === filter))
-          .map((x) => ({ ...x, title: x.title + ' 締切' })),
+          .map((x) => ({
+            ...x,
+            title: x.title + ' 締切',
+          })),
       ]),
       'text/calendar;charset=utf-8',
     )
@@ -353,8 +416,8 @@ function App() {
   )
   const tools = (
     <div className="between">
-      <SearchBox value={query} set={Q} placeholder="タイトル・研究名で検索" />
-      <select aria-label="研究で絞り込み" value={filter} onChange={(e) => F(e.target.value)}>
+      <SearchBox value={query} set={setQuery} placeholder="タイトル・研究名で検索" />
+      <select aria-label="研究で絞り込み" value={filter} onChange={(e) => setFilter(e.target.value)}>
         <option value="">すべての研究</option>
         {d.projects.map((p) => (
           <option key={p.id} value={p.id}>
@@ -365,7 +428,7 @@ function App() {
       {page !== 'notes' && (
         <Switches
           value={show}
-          set={H}
+          set={setShow}
           items={[
             ['open', '未完了'],
             ['done', '完了'],
@@ -451,13 +514,18 @@ function App() {
     ) : (
       no
     )
-  const dates = Array.from({ length: 7 }, (_, i) => localDay(week * 7 + i))
+  const dates = Array.from(
+    {
+      length: 7,
+    },
+    (_, i) => localDay(week * 7 + i),
+  )
   const filtered = pending.filter((t) => !day || day === t.due)
   const jump = (id) => {
     if (page !== 'projects') {
       go('projects')
-      D(id)
-    } else D(id)
+      setDetail(id)
+    } else setDetail(id)
     window.scrollTo(0, 0)
   }
   useFinder(() => [
@@ -479,7 +547,11 @@ function App() {
       text: t.answer,
       action: () => open('reviews', t),
     })),
-    ...d.notes.map((t) => ({ label: t.title, type: 'ログ', action: () => open('notes', t) })),
+    ...d.notes.map((t) => ({
+      label: t.title,
+      type: 'ログ',
+      action: () => open('notes', t),
+    })),
   ])
   return (
     <>
@@ -488,14 +560,17 @@ function App() {
         <Dialog
           title="作業時間を記録"
           save="ログに保存"
-          close={() => finishDialog(null)}
+          close={() => setReviewTime(null)}
           extra={
             <Btn
               variant="warning ghost"
               onClick={() => {
                 if (confirm('計測を破棄しますか？')) {
-                  set({ ...d, timer: null })
-                  finishDialog(null)
+                  set({
+                    ...d,
+                    timer: null,
+                  })
+                  setReviewTime(null)
                 }
               }}
             >
@@ -510,7 +585,7 @@ function App() {
               fd.has('mark'),
             )
             set(data)
-            finishDialog(null)
+            setReviewTime(null)
             notify('時間とメモを作業ログに残しました')
           }}
         >
@@ -588,7 +663,7 @@ function App() {
                       <select
                         aria-label="使える時間"
                         value={budget}
-                        onChange={(e) => slot(+e.target.value)}
+                        onChange={(e) => setBudget(+e.target.value)}
                       >
                         <option value={0}>指定なし</option>
                         {[15, 30, 45, 60, 90].map((n) => (
@@ -634,7 +709,7 @@ function App() {
                       </div>
                     </div>
                   ) : pending.length ? (
-                    <Btn onClick={() => slot(0)}>時間の条件を外す</Btn>
+                    <Btn onClick={() => setBudget(0)}>時間の条件を外す</Btn>
                   ) : (
                     <Btn onClick={() => open('tasks')}>新しいタスクを作成</Btn>
                   )}
@@ -648,15 +723,15 @@ function App() {
                         variant="ghost icon"
                         icon={ChevronLeft}
                         onClick={() => {
-                          W(week - 1)
-                          B('')
+                          setWeek(week - 1)
+                          setDay('')
                         }}
                       />
                       <Btn
                         variant="small"
                         onClick={() => {
-                          W(0)
-                          B('')
+                          setWeek(0)
+                          setDay('')
                         }}
                       >
                         今日
@@ -666,8 +741,8 @@ function App() {
                         variant="ghost icon"
                         icon={ChevronRight}
                         onClick={() => {
-                          W(week + 1)
-                          B('')
+                          setWeek(week + 1)
+                          setDay('')
                         }}
                       />
                     </>
@@ -682,18 +757,28 @@ function App() {
                           aria-pressed={dt === day}
                           aria-label={dateText(dt) + ' ' + count + '件'}
                           className={(day || localDay()) === dt ? 'active' : ''}
-                          onClick={() => B(day === dt ? '' : dt)}
+                          onClick={() => setDay(day === dt ? '' : dt)}
                         >
                           <small>{'日月火水木金土'[new Date(dt + 'T12:00').getDay()]}</small>
                           <b>{Number(dt.slice(-2))}</b>
-                          <i style={{ width: Math.min(28, count * 7), opacity: count ? 1 : 0 }} />
+                          <i
+                            style={{
+                              width: Math.min(28, count * 7),
+                              opacity: count ? 1 : 0,
+                            }}
+                          />
                         </button>
                       )
                     })}
                   </div>
-                  <div className="between" style={{ margin: '16px 0' }}>
+                  <div
+                    className="between"
+                    style={{
+                      margin: '16px 0',
+                    }}
+                  >
                     <h3>{day ? dateText(day) : '未完了のタスク'}</h3>
-                    <Btn variant="ghost small" onClick={() => (day ? B('') : go('tasks'))}>
+                    <Btn variant="ghost small" onClick={() => (day ? setDay('') : go('tasks'))}>
                       {day ? '絞り込み解除' : '一覧へ'} <ArrowRight size={15} />
                     </Btn>
                   </div>
@@ -750,7 +835,9 @@ function App() {
                   {(resume || d.notes.length > 0) && (
                     <Btn
                       variant="soft block"
-                      style={{ marginTop: 14 }}
+                      style={{
+                        marginTop: 14,
+                      }}
                       onClick={() => jump((resume || d.notes[0]).pid)}
                     >
                       研究の続きへ
@@ -790,7 +877,7 @@ function App() {
             </>
           ) : (
             <>
-              <Btn icon={ArrowLeft} variant="ghost" onClick={() => D('')}>
+              <Btn icon={ArrowLeft} variant="ghost" onClick={() => setDetail('')}>
                 研究一覧
               </Btn>
               <Heading
@@ -940,7 +1027,7 @@ function App() {
       {modal && (
         <Dialog
           title={labels[k] + (row.id ? 'を編集' : 'を追加')}
-          close={() => A(null)}
+          close={() => setModal(null)}
           submit={submit}
           extra={
             row.id && (
@@ -988,8 +1075,8 @@ function App() {
                     name="phase"
                     value={phase}
                     onChange={(e) => {
-                      U(e.target.value)
-                      P(false)
+                      setPhase(e.target.value)
+                      setPlan(false)
                     }}
                   >
                     {phases.map((v) => (
@@ -1013,15 +1100,15 @@ function App() {
                   name="due"
                   value={due}
                   onChange={(e) => {
-                    T(e.target.value)
-                    P(false)
+                    setDue(e.target.value)
+                    setPlan(false)
                   }}
                 />
               </Field>
               {phase !== '完了' && due && daysLeft(due) >= 0 && (
                 <>
                   <label className="check">
-                    <input type="checkbox" checked={plan} onChange={(e) => P(e.target.checked)} />
+                    <input type="checkbox" checked={plan} onChange={(e) => setPlan(e.target.checked)} />
                     締切から逆算してタスクを追加
                   </label>
                   {plan && (
@@ -1104,9 +1191,18 @@ function App() {
     </>
   )
 }
-
 createRoot(document.getElementById('root')).render(
   <Boundary>
-    <Workspace {...{ App, demo, empty, validate, nav, guide, privacy }} />
+    <Workspace
+      {...{
+        App,
+        demo,
+        empty,
+        validate,
+        nav,
+        guide,
+        privacy,
+      }}
+    />
   </Boundary>,
 )

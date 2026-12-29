@@ -30,7 +30,10 @@ async function ensureReady() {
   if (prior?.scope === scope && !own(prior))
     throw Error('既存のオフライン設定があるため変更できません。')
   if (own(prior) && prior.active && !(await installed())) await prior.unregister()
-  const reg = await navigator.serviceWorker.register(script, { scope, updateViaCache: 'none' })
+  const reg = await navigator.serviceWorker.register(script, {
+    scope,
+    updateViaCache: 'none',
+  })
   const worker = reg.installing || reg.waiting || reg.active
   if (worker && worker.state !== 'activated')
     await new Promise((yes, no) => {
@@ -56,27 +59,27 @@ async function forget() {
   return false
 }
 export function OfflineSettings() {
-  const [saved, remember] = useState(null),
-    [error, problem] = useState(''),
-    [busy, working] = useState(false)
+  const [saved, setSaved] = useState(null),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false)
   useEffect(() => {
     if (allowed)
       installed()
-        .then(remember)
-        .catch(() => problem('この環境ではオフライン設定を利用できません。'))
+        .then(setSaved)
+        .catch(() => setError('この環境ではオフライン設定を利用できません。'))
   }, [])
   if (!allowed) return null
   const change = async () => {
-    working(true)
-    problem('')
+    setBusy(true)
+    setError('')
     try {
       const done = saved ? await forget() : await ensureReady()
       if (!saved && !done) throw Error('再度オンラインで開き、この設定を確認してください。')
-      remember(done)
+      setSaved(done)
     } catch (e) {
-      problem(e?.message || 'オフライン設定を更新できませんでした。')
+      setError(e?.message || 'オフライン設定を更新できませんでした。')
     } finally {
-      working(false)
+      setBusy(false)
     }
   }
   const Icon = saved ? Trash2 : Download
@@ -107,9 +110,9 @@ export function OfflineSettings() {
   )
 }
 export function NetworkNote() {
-  const [offline, change] = useState(!navigator.onLine)
+  const [offline, setOffline] = useState(!navigator.onLine)
   useEffect(() => {
-    const update = () => change(!navigator.onLine)
+    const update = () => setOffline(!navigator.onLine)
     window.addEventListener('online', update)
     window.addEventListener('offline', update)
     return () => {
@@ -118,7 +121,13 @@ export function NetworkNote() {
     }
   }, [])
   return offline ? (
-    <p role="status" className="notice amber row" style={{ marginBottom: 17 }}>
+    <p
+      role="status"
+      className="notice amber row"
+      style={{
+        marginBottom: 17,
+      }}
+    >
       <CloudOff size={17} />
       オフラインです。外部サービスを使うには接続が必要です。
     </p>

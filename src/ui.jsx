@@ -1,4 +1,4 @@
-import React, { useState as S, useEffect as E, useRef as R, useContext, createContext } from 'react'
+import React, { useEffectEvent, useState, useEffect, useRef, useContext, createContext } from 'react'
 import {
   Database,
   ArrowUpRight,
@@ -10,22 +10,12 @@ import {
   Search,
   BookOpen,
   Lock,
-  Layers3,
   ArrowRight,
   AlertCircle,
-  Info,
   FolderOpen,
-  Sun,
-  Moon,
-  Monitor,
   LayoutGrid,
-  ShieldCheck,
   RotateCcw,
   ChevronRight,
-  FilePlus2,
-  Lightbulb,
-  Eye,
-  Plus,
 } from 'lucide-react'
 import cfg from './config'
 import { textOf, localDay, uid, download, parseRecord, formatError, safeURL } from './data'
@@ -41,6 +31,16 @@ const names = [
   '数値・引用のチェック',
   '開発と利用料金の管理',
 ]
+export function useEditing(active, reason, onNavigation = false) {
+  const { drafts } = useApp()
+  const id = React.useId()
+  useEffect(() => {
+    if (!active) return
+    const map = drafts.current
+    map.set(id, { reason, onNavigation })
+    return () => map.delete(id)
+  }, [active, reason, onNavigation, drafts, id])
+}
 export function useFinder(factory) {
   const { registry } = useApp()
   React.useLayoutEffect(() => {
@@ -51,12 +51,22 @@ export function useFinder(factory) {
   })
 }
 function Finder({ nav, go, close, registry, apps }) {
-  const [q, Q] = S(''),
-    [idx, P] = S(0)
+  const [q, setQ] = useState(''),
+    [idx, setIdx] = useState(0)
   const options = [
-    ...nav.map(([key, label, icon]) => ({ label, icon, type: '画面', action: () => go(key) })),
+    ...nav.map(([key, label, icon]) => ({
+      label,
+      icon,
+      type: '画面',
+      action: () => go(key),
+    })),
     ...(registry.current?.() || []),
-    { label: 'アプリ一覧', icon: LayoutGrid, type: '切り替え', action: apps },
+    {
+      label: 'アプリ一覧',
+      icon: LayoutGrid,
+      type: '切り替え',
+      action: apps,
+    },
   ]
   const words = q.toLowerCase().normalize('NFKC').trim().split(/\s+/)
   const list = options
@@ -82,8 +92,8 @@ function Finder({ nav, go, close, registry, apps }) {
           value={q}
           placeholder="画面・記録を探す"
           onChange={(e) => {
-            Q(e.target.value)
-            P(0)
+            setQ(e.target.value)
+            setIdx(0)
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
@@ -94,8 +104,10 @@ function Finder({ nav, go, close, registry, apps }) {
             if (['ArrowDown', 'ArrowUp'].includes(e.key) && list.length) {
               e.preventDefault()
               let j = (idx + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
-              P(j)
-              document.getElementById('hit-' + j)?.scrollIntoView({ block: 'nearest' })
+              setIdx(j)
+              document.getElementById('hit-' + j)?.scrollIntoView({
+                block: 'nearest',
+              })
             }
           }}
         />
@@ -224,9 +236,10 @@ export function FileBtn({
   disabled,
   ...props
 }) {
-  const ref = R()
-  const [busy, b] = S(false)
-  const [issue, problem] = S('')
+  const ref = useRef()
+  const [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState('')
+  useEditing(busy, 'ファイルを読み込んでいます。')
   return (
     <>
       <input
@@ -239,14 +252,14 @@ export function FileBtn({
           const fs = Array.from(e.currentTarget.files)
           e.target.value = ''
           if (!fs.length) return
-          b(true)
-          problem('')
+          setBusy(true)
+          setIssue('')
           try {
             await onFile(multiple ? fs : fs[0])
           } catch (err) {
-            problem(formatError(err))
+            setIssue(formatError(err))
           } finally {
-            b(false)
+            setBusy(false)
           }
         }}
       />
@@ -256,7 +269,7 @@ export function FileBtn({
       {issue && (
         <div className="notice red between import-error" role="alert">
           <span className="grow">{issue}</span>
-          <Btn icon={X} variant="icon ghost" aria-label="エラーを閉じる" onClick={() => problem('')} />
+          <Btn icon={X} variant="icon ghost" aria-label="エラーを閉じる" onClick={() => setIssue('')} />
         </div>
       )}
     </>
@@ -273,11 +286,11 @@ export function Dialog({
   disabled = false,
   extra,
 }) {
-  const r = R(),
+  const r = useRef(),
     id = React.useId(),
-    [err, msg] = S(''),
-    [busy, b] = S(false)
-  E(() => {
+    [err, setErr] = useState(''),
+    [busy, setBusy] = useState(false)
+  useEffect(() => {
     const el = r.current
     el.showModal()
     ;(
@@ -286,14 +299,40 @@ export function Dialog({
     )?.focus()
     return () => el.close()
   }, [])
-  E(() => {
-    if (err) r.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' })
+  useEffect(() => {
+    if (err)
+      r.current?.querySelector('[role="alert"]')?.scrollIntoView({
+        block: 'nearest',
+      })
   }, [err])
+  function edited() {
+    if (!submit || !r.current) return false
+    return Array.from(r.current.querySelectorAll('textarea[name],input[name]')).some(
+      (x) =>
+        !x.hidden &&
+        !['password', 'file', 'hidden', 'search', 'checkbox', 'radio'].includes(x.type) &&
+        x.value !== x.defaultValue,
+    )
+  }
+  useEffect(() => {
+    if (!submit) return
+    const warn = (e) => {
+      if (edited()) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  })
+  function dismiss() {
+    if (!busy && (!edited() || confirm('入力した変更を破棄して閉じますか？'))) close()
+  }
   const inside = (
     <>
       <div className="between dialog-title">
         <h2 id={id}>{title}</h2>
-        <Btn icon={X} aria-label="閉じる" variant="icon ghost" disabled={busy} onClick={close} />
+        <Btn icon={X} aria-label="閉じる" variant="icon ghost" disabled={busy} onClick={dismiss} />
       </div>
       <div className="dialog-body stack">
         {children}
@@ -307,7 +346,7 @@ export function Dialog({
         <div className="dialog-actions row">
           {extra}
           <div className="grow" />
-          <Btn onClick={close} disabled={busy}>
+          <Btn onClick={dismiss} disabled={busy}>
             キャンセル
           </Btn>
           <Btn variant={danger ? 'danger' : 'primary'} type="submit" disabled={busy || disabled}>
@@ -324,7 +363,7 @@ export function Dialog({
       className={wide ? 'wide' : ''}
       onCancel={(e) => {
         e.preventDefault()
-        if (!busy) close()
+        dismiss()
       }}
     >
       {submit ? (
@@ -345,14 +384,14 @@ export function Dialog({
           onSubmit={async (e) => {
             e.preventDefault()
             if (busy || disabled) return
-            b(true)
-            msg('')
+            setBusy(true)
+            setErr('')
             try {
               await submit(new FormData(e.currentTarget))
             } catch (e) {
-              msg(formatError(e))
+              setErr(formatError(e))
             } finally {
-              b(false)
+              setBusy(false)
             }
           }}
         >
@@ -371,7 +410,7 @@ export function required(s) {
   return s.trim()
 }
 export function useKeys(fn) {
-  E(() => {
+  useEffect(() => {
     const h = (e) => {
       if (
         e.ctrlKey ||
@@ -405,39 +444,50 @@ export function PageHelp({ items }) {
   )
 }
 export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
-  const [store, setStore] = S(null),
-    [page, p] = S(nav[0][0]),
-    [modal, m] = S(''),
-    [note, n] = S(null),
-    [theme, th] = S(() => {
+  const [store, setStore] = useState(null),
+    [page, setPage] = useState(nav[0][0]),
+    [modal, setModal] = useState(''),
+    [note, setNote] = useState(null),
+    [theme, setTheme] = useState(() => {
       try {
         return localStorage.getItem(cfg.name + ':theme') || 'auto'
       } catch {
         return 'auto'
       }
     }),
-    [status, stat] = S(''),
-    [locked, l] = S(false),
-    [fatal, f] = S(''),
-    [lastUndo, u] = S(null),
-    [importing, imp] = S(null),
-    [protectedInput, chooseFile] = S(null)
-  const current = R(null),
-    timer = R(),
-    serial = R(Promise.resolve()),
-    pending = R(0),
-    old = R(''),
-    main = R(),
-    dead = R(false)
+    [status, setStatus] = useState(''),
+    [locked, setLocked] = useState(false),
+    [fatal, setFatal] = useState(''),
+    [lastUndo, setLastUndo] = useState(null),
+    [importing, setImporting] = useState(null),
+    [protectedInput, setProtectedInput] = useState(null)
+  const current = useRef(null),
+    timer = useRef(),
+    serial = useRef(Promise.resolve()),
+    pending = useRef(0),
+    old = useRef(''),
+    lockedRevision = useRef(''),
+    main = useRef(),
+    dead = useRef(false)
   const fail = (e) => notify(formatError(e), true)
   function notify(text, alert = false) {
     clearTimeout(timer.current)
-    n({ text, alert })
-    timer.current = setTimeout(() => n(null), alert ? 8500 : 3200)
+    setNote({
+      text,
+      alert,
+    })
+    timer.current = setTimeout(() => setNote(null), alert ? 8500 : 3200)
   }
-  const registry = R(null),
-    [generation, epoch] = S(0)
-  E(() => {
+  const drafts = useRef(new Map())
+  const allowLoss = (navOnly = false) => {
+    const reasons = [...drafts.current.values()]
+      .filter((x) => !navOnly || x.onNavigation)
+      .map((x) => x.reason)
+    return !reasons.length || confirm(reasons.join('\n') + '\n内容を破棄して続けますか？')
+  }
+  const registry = useRef(null),
+    [generation, setGeneration] = useState(0)
+  useEffect(() => {
     const onKey = (e) => {
       if (
         (e.metaKey || e.ctrlKey) &&
@@ -449,49 +499,64 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
         !document.querySelector('dialog[open]')
       ) {
         e.preventDefault()
-        m('find')
+        setModal('find')
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [!!store, modal, locked])
+  }, [store, modal, locked])
   const personal = store?.slot === 'personal',
     mem = store?.slot === 'memory'
   const go = (id) => {
-    n((note) => (note?.alert ? note : null))
-    p(id)
-    window.scrollTo({ top: 0 })
-    requestAnimationFrame(() => main.current?.focus({ preventScroll: true }))
+    if (id !== page && !allowLoss(true)) return false
+    setNote((note) => (note?.alert ? note : null))
+    setPage(id)
+    window.scrollTo({
+      top: 0,
+    })
+    requestAnimationFrame(() =>
+      main.current?.focus({
+        preventScroll: true,
+      }),
+    )
   }
   function install(slot, data, rev = '', secret = null, first = false) {
-    imp(null)
-    chooseFile(null)
+    setImporting(null)
+    setProtectedInput(null)
     old.current = rev
+    lockedRevision.current = ''
     dead.current = false
-    const obj = { slot, data, secret, session: uid() }
+    const obj = {
+      slot,
+      data,
+      secret,
+      session: uid(),
+    }
     current.current = obj
     setStore(obj)
-    u(null)
-    l(false)
-    m('')
-    f('')
-    n(null)
-    stat('')
+    setLastUndo(null)
+    setLocked(false)
+    setModal('')
+    setFatal('')
+    setNote(null)
+    setStatus('')
     try {
       localStorage.setItem(cfg.name + ':active', slot === 'memory' ? 'demo' : slot)
     } catch {}
+    drafts.current.clear()
     if (!first) go(nav[0][0])
   }
   async function load(slot, pass = '', first = false) {
     await serial.current
     const entry = await readSlot(slot)
     if (entry?.cipher && !pass) {
-      l(true)
-      m('unlock')
+      lockedRevision.current = entry.id
+      setLocked(true)
+      setModal('unlock')
       return
     }
     if (!entry && slot === 'personal') {
-      m('create')
+      setModal('create')
       return
     }
     let result
@@ -503,7 +568,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     if (result.data && !validate(result.data)) throw Error('データ形式を確認してください。')
     install(slot, result.data ?? structuredClone(demo), entry?.id, result.secret, first)
   }
-  E(() => {
+  const initialize = useEffectEvent(() => {
     document.documentElement.style.setProperty('--brand', cfg.color)
     let slot = 'demo'
     try {
@@ -511,10 +576,13 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     } catch {}
     load(slot, '', true).catch(() => {
       install('memory', structuredClone(demo), '', null, true)
-      f('このブラウザでは保存データを開けません。一時モードで表示しています。')
+      setFatal('このブラウザでは保存データを開けません。一時モードで表示しています。')
     })
+  })
+  useEffect(() => {
+    initialize()
     const warn = (e) => {
-      if (pending.current || dead.current) {
+      if (pending.current || dead.current || drafts.current.size) {
         e.preventDefault()
         e.returnValue = ''
       }
@@ -522,7 +590,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [])
-  E(() => {
+  useEffect(() => {
     document.documentElement.dataset.theme = theme
     try {
       localStorage.setItem(cfg.name + ':theme', theme)
@@ -533,34 +601,89 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     if (!prev || store?.session !== prev.session) return
     const data = typeof next === 'function' ? next(prev.data) : next
     if (data === prev.data) return
-    const obj = { ...prev, data }
+    const obj = {
+      ...prev,
+      data,
+    }
     current.current = obj
     setStore(obj)
-    if (undo) u(prev.data)
+    if (undo) setLastUndo(prev.data)
     if (prev.slot === 'memory') {
       dead.current = true
       return
     }
     pending.current++
-    stat('保存中')
+    setStatus('保存中')
     serial.current = serial.current
       .then(async () => {
         if (dead.current) return
-        const val = await pack(data, obj.secret)
+        // A previous operation in this queue may just have enabled encryption.
+        const val = await pack(data, current.current.secret)
         await writeSlot(prev.slot, val, old.current)
         old.current = val.id
       })
       .catch((err) => {
         dead.current = true
-        f(err.message + ' 変更の保護には「データ」から書き出してください。')
+        setFatal(
+          err.message +
+            (err.message?.includes('バックアップ')
+              ? ''
+              : ' 「データ管理」から現在の内容を書き出してください。'),
+        )
       })
       .finally(() => {
         pending.current--
-        if (!pending.current) stat(dead.current ? '未保存' : '保存済み')
+        if (!pending.current) setStatus(dead.current ? '未保存' : '保存済み')
       })
   }
+  async function changeProtection(fd) {
+    const pass = fd.get('password')
+    if (!pass || pass.length < 8 || pass !== fd.get('verify'))
+      throw Error('8文字以上の同じパスフレーズを2回入力してください。')
+    const active = current.current
+    if (active?.slot !== 'personal' || active.session !== store?.session || dead.current)
+      throw Error('保存状態を確認してください。')
+    if (active.secret && pass === fd.get('current'))
+      throw Error('現在と異なるパスフレーズを入力してください。')
+    // Save the new key and the matching data revision in a single write. Edits
+    // queued by background work will use the new key only after this succeeds.
+    pending.current++
+    const task = serial.current
+      .then(async () => {
+        if (dead.current || active.session !== current.current?.session)
+          throw Error('保存状態を確認してください。')
+        if (active.secret) {
+          const entry = await readSlot('personal')
+          if (!entry?.cipher || entry.id !== old.current)
+            throw Error('別のタブで更新されています。再読み込みしてください。')
+          try {
+            await unlock(entry, fd.get('current'))
+          } catch {
+            throw Error('現在のパスフレーズを確認してください。')
+          }
+        }
+        const secret = await derive(pass)
+        const entry = await pack(active.data, secret)
+        await writeSlot('personal', entry, old.current)
+        old.current = entry.id
+        current.current = { ...current.current, secret }
+        setStore(current.current)
+        if (pending.current === 1) setStatus('保存済み')
+        setModal('')
+        notify(active.secret ? 'パスフレーズを変更しました' : '保存データを暗号化しました')
+      })
+      .finally(() => {
+        pending.current--
+      })
+    serial.current = task.catch(() => {})
+    return task
+  }
   function snapshot() {
-    return { app: cfg.name, version: 1, data: current.current.data }
+    return {
+      app: cfg.name,
+      version: 1,
+      data: current.current.data,
+    }
   }
   function saveFile() {
     download(
@@ -570,33 +693,33 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     )
   }
   function backToData() {
-    imp(null)
-    chooseFile(null)
-    m('data')
+    setImporting(null)
+    setProtectedInput(null)
+    setModal('data')
   }
   function restoreRaw(raw) {
     try {
       const item = parseRecord(raw, cfg.name, empty, validate)
-      imp(item)
-      chooseFile(null)
-      m('restore')
+      setImporting(item)
+      setProtectedInput(null)
+      setModal('restore')
     } catch {
       throw Error(cfg.title + ' のバックアップか、ファイルの内容を確認してください。')
     }
   }
-
   function revert() {
-    if (lastUndo) {
+    if (lastUndo && allowLoss()) {
       set(lastUndo, false)
-      u(null)
+      setLastUndo(null)
       notify('直前の変更を元に戻しました')
     }
   }
   const switchTo = async (name) => {
+    if (!allowLoss()) return
+    if (pending.current) await serial.current
     if (dead.current && !confirm('保存されていない内容は失われます。切り替えますか？')) return
     try {
       if (name === 'memory') {
-        await serial.current
         install('memory', structuredClone(empty))
       } else await load(name)
     } catch (e) {
@@ -620,7 +743,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       <span className="muted">外観</span>
       <Switches
         value={theme}
-        set={th}
+        set={setTheme}
         label="外観"
         items={[
           ['auto', '自動'],
@@ -636,14 +759,15 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
         page,
         go,
         registry,
+        drafts,
         data: store?.data,
         set,
         notify,
         fail,
         mode: store?.slot,
         start,
-        help: () => m('guide'),
-        manage: () => m('data'),
+        help: () => setModal('guide'),
+        manage: () => setModal('data'),
       }}
     >
       {store && !locked ? (
@@ -657,10 +781,10 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
               <span>{cfg.title}</span>
             </button>
             <div className="rail-tools">
-              <Btn icon={BookOpen} variant="ghost" onClick={() => m('guide')}>
+              <Btn icon={BookOpen} variant="ghost" onClick={() => setModal('guide')}>
                 使い方
               </Btn>
-              <Btn variant="ghost" icon={LayoutGrid} onClick={() => m('apps')}>
+              <Btn variant="ghost" icon={LayoutGrid} onClick={() => setModal('apps')}>
                 アプリ一覧
               </Btn>
             </div>
@@ -677,7 +801,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
               ) : (
                 <Btn
                   icon={store.secret ? Lock : Database}
-                  onClick={() => (store.secret ? switchTo('demo') : m('data'))}
+                  onClick={() => (store.secret ? switchTo('demo') : setModal('data'))}
                 >
                   {store.secret ? 'ロックする' : 'データ管理'}
                 </Btn>
@@ -694,7 +818,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           </nav>
           <div className="stage">
             <div className="topbar">
-              <button className="mini-brand" onClick={() => m('apps')}>
+              <button className="mini-brand" onClick={() => setModal('apps')}>
                 <img src="./icon.svg" width="28" height="28" alt="" />
                 <span>{cfg.title}</span>
               </button>
@@ -704,14 +828,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                 {nav.find((x) => x[0] === page)?.[1]}
               </div>
               <div className="row tight">
-                <button className="small-mode" onClick={() => (personal ? m('data') : start())}>
+                <button className="small-mode" onClick={() => (personal ? setModal('data') : start())}>
                   {personal ? '自分用' : mem ? '一時' : 'デモ'} <ChevronRight size={11} />
                 </button>
                 <Btn
                   variant="ghost find-btn"
                   icon={Search}
                   aria-label="クイック移動"
-                  onClick={() => m('find')}
+                  onClick={() => setModal('find')}
                 >
                   <span className="desktop">
                     検索　<kbd>⌘ K</kbd>
@@ -722,9 +846,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                   variant="ghost icon help-mobile"
                   icon={BookOpen}
                   aria-label="使い方"
-                  onClick={() => m('guide')}
+                  onClick={() => setModal('guide')}
                 />
-                <Btn icon={Database} variant="ghost" aria-label="データ管理" onClick={() => m('data')}>
+                <Btn
+                  icon={Database}
+                  variant="ghost"
+                  aria-label="データ管理"
+                  onClick={() => setModal('data')}
+                >
                   <span className="desktop">データ</span>
                 </Btn>
               </div>
@@ -744,14 +873,22 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
         <div className="blank">
           <img src="./icon.svg" width="40" alt="" />
           {cfg.title}
-          {locked ? <Btn onClick={() => m('unlock')}>ロック解除</Btn> : '準備中…'}
+          {locked ? <Btn onClick={() => setModal('unlock')}>ロック解除</Btn> : '準備中…'}
         </div>
       )}
       {modal === 'find' && (
-        <Finder {...{ registry, nav, go }} close={() => m('')} apps={() => m('apps')} />
+        <Finder
+          {...{
+            registry,
+            nav,
+            go,
+          }}
+          close={() => setModal('')}
+          apps={() => setModal('apps')}
+        />
       )}
       {modal === 'guide' && (
-        <Dialog title={cfg.title + ' の使い方'} close={() => m('')}>
+        <Dialog title={cfg.title + ' の使い方'} close={() => setModal('')}>
           <PageHelp items={guide} />
           <div className="notice">
             <b>すばやく操作</b>
@@ -763,14 +900,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <div className="notice">{privacy} デモには架空の例を使用しています。</div>
           <div className="between">
             <Link href={'https://github.com/YutoSekiguchi/' + cfg.name}>GitHub・仕様</Link>
-            <Btn variant="primary" onClick={() => m('')}>
+            <Btn variant="primary" onClick={() => setModal('')}>
               閉じる
             </Btn>
           </div>
         </Dialog>
       )}
       {modal === 'apps' && (
-        <Dialog title="アプリ一覧" close={() => m('')}>
+        <Dialog title="アプリ一覧" close={() => setModal('')}>
           <div className="switch-apps">
             {cfg.apps.map(([k, t], i) => (
               <a
@@ -789,14 +926,17 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
               </a>
             ))}
           </div>
-          <small>アプリ間で作業データは自動共有されません。</small>
+          <div className="between">
+            <small>アプリ間で作業データは自動共有されません。</small>
+            <Link href="https://yutosekiguchi.github.io/project-dock/apps.html">6アプリのリンク集</Link>
+          </div>
         </Dialog>
       )}
       {modal === 'create' && (
         <Dialog
           title="自分用のスペースを作成"
           close={() => {
-            m('')
+            setModal('')
             if (!store) switchTo('demo')
           }}
           save="空の状態で始める"
@@ -857,10 +997,78 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             <input required name="pass" type="password" autoComplete="current-password" />
           </Field>
           <Btn onClick={() => switchTo('demo')}>デモへ戻る</Btn>
+          <details>
+            <summary>パスフレーズを忘れた場合</summary>
+            <p>
+              パスフレーズは復元できません。以前に書き出したバックアップがあるか、先にファイルを確認してください。
+            </p>
+            <Btn variant="ghost warning" onClick={() => setModal('forgot')}>
+              自分用の作り直しについて
+            </Btn>
+          </details>
+        </Dialog>
+      )}
+      {modal === 'forgot' && locked && (
+        <Dialog
+          title="自分用を作り直す"
+          close={() => setModal('unlock')}
+          danger
+          save="自分用のデータを削除"
+          submit={async (fd) => {
+            if (!lockedRevision.current || fd.get('confirm') !== cfg.title)
+              throw Error('表示されたアプリ名を入力してください。')
+            await writeSlot('personal', null, lockedRevision.current)
+            lockedRevision.current = ''
+            setLocked(false)
+            await load('demo')
+            setModal('create')
+          }}
+        >
+          <p className="notice red">
+            このブラウザにある {cfg.title}{' '}
+            の「自分用」の記録をすべて削除します。元には戻せません。デモや他のアプリ、書き出したファイルは残ります。
+          </p>
+          <Field label={'削除する場合は「' + cfg.title + '」と入力'}>
+            <input required name="confirm" autoComplete="off" spellCheck="false" />
+          </Field>
+        </Dialog>
+      )}
+      {modal === 'protection' && personal && (
+        <Dialog
+          title={store.secret ? 'パスフレーズを変更' : '保存データを暗号化'}
+          close={backToData}
+          save={store.secret ? '変更を保存' : '暗号化する'}
+          submit={changeProtection}
+        >
+          <p>
+            このブラウザの「自分用」に適用されます。記録はそのまま残り、以前のバックアップは変わりません。
+          </p>
+          <input
+            type="text"
+            hidden
+            readOnly
+            autoComplete="username"
+            name="username"
+            value={cfg.name + '-workspace'}
+          />
+          {store.secret && (
+            <Field label="現在のパスフレーズ">
+              <input name="current" type="password" required autoComplete="current-password" />
+            </Field>
+          )}
+          <Field label="新しいパスフレーズ" hint="8文字以上。忘れると開けなくなります。">
+            <input name="password" type="password" minLength={8} required autoComplete="new-password" />
+          </Field>
+          <Field label="新しいパスフレーズをもう一度">
+            <input name="verify" type="password" required autoComplete="new-password" />
+          </Field>
+          <small>
+            この設定後にロックするか、ページを開き直すと入力が必要です。既に開いている他のタブは閉じてください。
+          </small>
         </Dialog>
       )}
       {modal === 'data' && (
-        <Dialog title="データと設定" close={() => m('')}>
+        <Dialog title="データと設定" close={() => setModal('')}>
           <div className="between">
             <Tag>{display}</Tag>
             <small>
@@ -885,12 +1093,17 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                 ロックしてデモへ
               </Btn>
             )}
+            {personal && (
+              <Btn icon={Lock} onClick={() => setModal('protection')}>
+                {store.secret ? 'パスフレーズを変更' : '暗号化を設定'}
+              </Btn>
+            )}
             {!mem && <Btn onClick={() => switchTo('memory')}>一時モードを開く</Btn>}
           </div>
           <hr />
           <h3>バックアップ</h3>
           <div className="row">
-            <Btn icon={Lock} onClick={() => m('protect')}>
+            <Btn icon={Lock} onClick={() => setModal('protect')}>
               暗号化して保存
             </Btn>
             <Btn icon={Download} onClick={saveFile}>
@@ -900,8 +1113,8 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
               accept=".json,.vault"
               onFile={async (file) => {
                 if (/\.vault$/i.test(file.name)) {
-                  chooseFile(file)
-                  m('unseal')
+                  setProtectedInput(file)
+                  setModal('unseal')
                 } else restoreRaw(await textOf(file, 200))
               }}
             >
@@ -916,13 +1129,13 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <hr />
           {themePicker}
           <div className="between">
-            <Btn icon={BookOpen} onClick={() => m('guide')}>
+            <Btn icon={BookOpen} onClick={() => setModal('guide')}>
               使い方
             </Btn>
-            <Btn icon={LayoutGrid} onClick={() => m('apps')}>
+            <Btn icon={LayoutGrid} onClick={() => setModal('apps')}>
               アプリ一覧
             </Btn>
-            <Btn variant="ghost warning" icon={RotateCcw} onClick={() => m('reset')}>
+            <Btn variant="ghost warning" icon={RotateCcw} onClick={() => setModal('reset')}>
               {store.slot === 'demo' ? 'デモを初期化' : 'データを空にする'}
             </Btn>
           </div>
@@ -993,10 +1206,12 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           close={backToData}
           save={modal === 'reset' ? '初期化する' : '復元する'}
           submit={() => {
+            if (!allowLoss()) return
+            drafts.current.clear()
             set(structuredClone(modal === 'restore' ? importing : store.slot === 'demo' ? demo : empty))
-            epoch((x) => x + 1)
-            imp(null)
-            m('')
+            setGeneration((x) => x + 1)
+            setImporting(null)
+            setModal('')
             go(nav[0][0])
             notify('データを入れ替えました')
           }}
@@ -1025,7 +1240,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
         <div className={'toast ' + (note.alert ? 'error' : '')} role={note.alert ? 'alert' : 'status'}>
           {note.alert ? <AlertCircle size={18} /> : <Check size={18} />}
           <span>{note.text}</span>
-          <button aria-label="通知を閉じる" onClick={() => n(null)}>
+          <button aria-label="通知を閉じる" onClick={() => setNote(null)}>
             <X size={16} />
           </button>
         </div>
@@ -1034,9 +1249,13 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
   )
 }
 export class Boundary extends React.Component {
-  state = { broken: false }
+  state = {
+    broken: false,
+  }
   static getDerivedStateFromError() {
-    return { broken: true }
+    return {
+      broken: true,
+    }
   }
   render() {
     return this.state.broken ? (
