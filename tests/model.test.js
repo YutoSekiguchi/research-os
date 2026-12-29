@@ -27,3 +27,10 @@ test('ics has no cancelled tasks and escapes text', () => {
   assert.ok(s.includes('review\\; blue\\, gray'))
   assert.ok(!s.includes('absent'))
 })
+
+import { dossier } from '../src/model.js'
+test('status export only contains this project', () => {
+  const t = dossier(demo, demo.projects[0])
+  assert.ok(t.includes(demo.projects[0].title))
+  assert.ok(!t.includes(demo.tasks.find((x) => x.pid === 'b').title))
+})

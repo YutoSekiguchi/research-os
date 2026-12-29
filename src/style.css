@@ -1188,3 +1188,126 @@ dialog.wide {
     color-scheme: light;
   }
 }
+.hitlist {
+  max-height: min(52dvh, 440px);
+  overflow: auto;
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+}
+.choice,
+.switch-app {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--fg);
+  min-width: 0;
+}
+.choice.current,
+.choice:hover,
+.switch-app:hover {
+  background: var(--tint);
+  color: var(--accent);
+  text-decoration: none;
+}
+.choice.current {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.choice span {
+  overflow-wrap: anywhere;
+}
+.choice small {
+  max-width: 30%;
+  font-size: 11px;
+}
+.switch-apps {
+  display: grid;
+  gap: 4px;
+}
+.switch-app small,
+.switch-app b {
+  display: block;
+}
+.switch-app img {
+  flex: none;
+  border-radius: 9px;
+}
+.import-error {
+  flex-basis: 100%;
+}
+.sub {
+  text-wrap: pretty;
+}
+.nav,
+.topbar {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.heading .actions:empty {
+  display: none;
+}
+dialog[open] input[type='hidden'] {
+  display: none !important;
+}
+@media (max-width: 900px) {
+  .topbar .btn.find-btn {
+    padding: 6px;
+    min-width: 32px;
+  }
+  .small-mode {
+    gap: 0;
+  }
+}
+@media (max-width: 370px) {
+  .topbar {
+    padding: 0 7px;
+  }
+  .topbar .btn.help-mobile {
+    display: none;
+  }
+  .mini-brand {
+    max-width: 49vw;
+  }
+  .topbar .row {
+    gap: 0;
+  }
+  .small-mode {
+    min-width: 0;
+    padding: 5px 3px;
+  }
+  .topbar .btn.icon {
+    min-width: 30px;
+  }
+  .topbar .btn {
+    min-height: 34px;
+  }
+  .nav button {
+    font-size: 10.5px;
+  }
+}
+@media (max-height: 495px) and (min-width: 901px) {
+  .mode-box {
+    display: none;
+  }
+  .small-mode {
+    display: flex;
+    color: var(--accent);
+  }
+}
+
+.toast {
+  pointer-events: none;
+}
+.toast button {
+  pointer-events: auto;
+}
+@media (max-width: 900px) {
+  .toast:not(.error) {
+    padding: 9px 12px;
+    font-size: 13px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}

@@ -1,3 +1,4 @@
+import { useFinder } from './ui'
 import { useState as S, useEffect as E, useMemo as M, useRef as R } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -88,6 +89,7 @@ const labels = { projects: '研究', tasks: 'タスク', reviews: '査読コメ�
 const dueBadge = (d) => (
   <Tag tone={!d ? 'gray' : daysLeft(d) < 0 ? 'red' : daysLeft(d) < 2 ? 'amber' : ''}>{countdown(d)}</Tag>
 )
+import { dossier } from './model'
 function App() {
   const { page, go, data: d, set, notify } = useApp(),
     [filter, F] = S(''),
@@ -103,12 +105,15 @@ function App() {
   const project = (id) => d.projects.find((p) => p.id === id)
   const selected = project(detail)
   const active = d.projects.filter((p) => p.phase !== '完了')
+  const [budget, slot] = S(0)
   const pending = upcoming(d),
-    next = pending[0]
+    fits = pending.filter((t) => !budget || t.minutes <= budget),
+    next = fits[0]
+  const resume = next && d.notes.find((x) => x.pid === next.pid)
   const left = d.reviews.filter((r) => r.state !== '完了')
   E(() => {
     F('')
-    D('')
+    if (page !== 'projects') D('')
     Q('')
     H('open')
     B('')
@@ -169,15 +174,44 @@ function App() {
         .map((t) => ({ ...t, pid: obj.id }))
       data.tasks = [...gen, ...d.tasks]
     }
+    if (k === 'notes' && fields.nextTask) {
+      const task = {
+        id: uid(),
+        title: fields.nextTask,
+        pid: obj.pid,
+        due: fields.nextDue || localDay(1),
+        minutes: 30,
+        done: false,
+        star: true,
+      }
+      data.tasks = [task, ...data.tasks]
+      delete obj.nextTask
+      delete obj.nextDue
+    }
     set(data)
     A(null)
     notify(labels[k] + 'を保存しました')
+    if (k === 'tasks' && page === 'today') {
+      slot(0)
+      B('')
+    }
     if (k === 'projects' && page === 'projects') D(obj.id)
     if (k !== 'projects' && filter && obj.pid !== filter) F('')
     if (k === 'tasks' && show === 'done' && !obj.done) H('open')
   }
   const done = (t) => {
-    set({ ...d, tasks: replaceBy(d.tasks, { ...t, done: !t.done }) })
+    const note = {
+      id: uid(),
+      pid: t.pid,
+      at: new Date().toISOString(),
+      title: '完了　' + t.title,
+      fromTask: t.id,
+    }
+    set({
+      ...d,
+      tasks: replaceBy(d.tasks, { ...t, done: !t.done }),
+      notes: t.done ? d.notes.filter((n) => n.fromTask !== t.id) : [note, ...d.notes],
+    })
     notify(t.done ? '未完了に戻しました' : '完了にしました')
   }
   function task(t) {
@@ -336,10 +370,31 @@ function App() {
   const jump = (id) => {
     if (page !== 'projects') {
       go('projects')
-      setTimeout(() => D(id), 50)
+      D(id)
     } else D(id)
     window.scrollTo(0, 0)
   }
+  useFinder(() => [
+    ...d.projects.map((p) => ({
+      label: p.title,
+      type: '研究',
+      text: p.venue + ' ' + p.goal,
+      action: () => jump(p.id),
+    })),
+    ...d.tasks.map((t) => ({
+      label: t.title,
+      type: 'タスク',
+      text: project(t.pid)?.title,
+      action: () => open('tasks', t),
+    })),
+    ...d.reviews.map((t) => ({
+      label: t.title,
+      type: '査読',
+      text: t.answer,
+      action: () => open('reviews', t),
+    })),
+    ...d.notes.map((t) => ({ label: t.title, type: 'ログ', action: () => open('notes', t) })),
+  ])
   return (
     <>
       {page === 'today' && (
@@ -372,16 +427,38 @@ function App() {
             <div className="cols">
               <div className="stack">
                 <section className="hero stack">
-                  <div className="row">
-                    <Milestone size={19} /> 次に取り組むこと
+                  <div className="between">
+                    <label className="row budget-select">
+                      使える時間
+                      <select
+                        aria-label="使える時間"
+                        value={budget}
+                        onChange={(e) => slot(+e.target.value)}
+                      >
+                        <option value={0}>指定なし</option>
+                        {[15, 30, 45, 60, 90].map((n) => (
+                          <option key={n} value={n}>
+                            {n}分以内
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <small>{fits.length}件が候補</small>
                   </div>
+                  <small>{budget ? '時間内に取り組める作業' : '次に取り組むこと'}</small>
                   {next ? (
                     <div>
-                      <small>{project(next.pid)?.title}</small>
+                      <button className="open-topic" onClick={() => jump(next.pid)}>
+                        {project(next.pid)?.title}　<ArrowRight size={14} />
+                      </button>
                       <h2>{next.title}</h2>
                     </div>
                   ) : (
-                    <h2>予定していた作業は完了です</h2>
+                    <h2>
+                      {pending.length
+                        ? 'この時間に収まるタスクはありません'
+                        : '予定していた作業は完了です'}
+                    </h2>
                   )}
                   {next ? (
                     <div className="between">
@@ -389,10 +466,15 @@ function App() {
                         <Timer size={16} />
                         {next.minutes}分 ・ {countdown(next.due)}
                       </div>
-                      <Btn icon={Check} onClick={() => done(next)}>
-                        完了にする
-                      </Btn>
+                      <div className="row tight">
+                        <Btn onClick={() => open('tasks', next)}>調整</Btn>
+                        <Btn icon={Check} onClick={() => done(next)}>
+                          完了にする
+                        </Btn>
+                      </div>
                     </div>
+                  ) : pending.length ? (
+                    <Btn onClick={() => slot(0)}>時間の条件を外す</Btn>
                   ) : (
                     <Btn onClick={() => open('tasks')}>新しいタスクを作成</Btn>
                   )}
@@ -504,7 +586,17 @@ function App() {
                     </Btn>
                   }
                 >
-                  {notes(d.notes.slice(0, 1))}
+                  {notes(resume ? [resume] : d.notes.slice(0, 1))}
+                  {(resume || d.notes.length > 0) && (
+                    <Btn
+                      variant="soft block"
+                      style={{ marginTop: 14 }}
+                      onClick={() => jump((resume || d.notes[0]).pid)}
+                    >
+                      研究の続きへ
+                      <ArrowRight size={16} />
+                    </Btn>
+                  )}
                 </Section>
               </div>
             </div>
@@ -546,6 +638,12 @@ function App() {
                 eyebrow={selected.phase + ' ・ ' + (selected.venue || '投稿先未定')}
                 note={selected.goal}
               >
+                <Btn
+                  icon={Download}
+                  onClick={() => download(selected.title + '-進捗.md', dossier(d, selected))}
+                >
+                  進捗を保存
+                </Btn>
                 <Btn icon={Pencil} onClick={() => open('projects', selected)}>
                   研究を編集
                 </Btn>
@@ -808,6 +906,16 @@ function App() {
                 </label>
               </div>
             </>
+          )}
+          {k === 'notes' && !row.id && (
+            <div className="grid2">
+              <Field label="次にやること（任意）" hint="優先タスクとして同時に追加します。">
+                <input name="nextTask" placeholder="例　図2の軸ラベルを整える" />
+              </Field>
+              <Field label="次の作業の期限">
+                <input type="date" name="nextDue" defaultValue={localDay(1)} />
+              </Field>
+            </div>
           )}
           {k === 'reviews' && (
             <>

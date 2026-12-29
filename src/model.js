@@ -159,3 +159,27 @@ export function asCalendar(tasks) {
       .join('\r\n') + '\r\n'
   )
 }
+
+export function dossier(data, project) {
+  const belongs = (x) => x.pid === project.id
+  return [
+    '# ' + project.title,
+    project.phase + ' ・ ' + (project.venue || '投稿先未定') + ' ・ ' + (project.due || '締切未定'),
+    project.goal,
+    '## 作業',
+    ...data.tasks
+      .filter(belongs)
+      .map((t) => '- [' + (t.done ? 'x' : ' ') + '] ' + t.title + '（' + (t.due || '未定') + '）'),
+    '## 直近の作業ログ',
+    ...data.notes
+      .filter(belongs)
+      .slice(0, 10)
+      .map((t) => '- ' + localDay(0, t.at) + '　' + t.title),
+    '## 査読対応',
+    ...data.reviews
+      .filter(belongs)
+      .map((t) => [t.reviewer + ' ・ ' + t.state, t.title, t.answer, t.location].join('\n')),
+    '## 資料',
+    ...project.links.map((l) => '- ' + l.label + ' ' + l.url),
+  ].join('\n\n')
+}

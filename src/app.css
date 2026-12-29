@@ -99,3 +99,41 @@
     padding: 2px 5px;
   }
 }
+
+.budget-select select {
+  min-height: 33px;
+  font-size: 13px;
+  padding: 5px 8px;
+  background: var(--paper);
+  color: var(--fg);
+}
+.budget-select {
+  font-size: 13px;
+  font-weight: 540;
+}
+.hero .open-topic {
+  color: #ddf6f1;
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  text-align: left;
+  margin-bottom: 4px;
+}
+.hero .open-topic:hover {
+  text-decoration: underline;
+}
+@media (max-width: 520px) {
+  .hero .btn {
+    padding: 7px 10px;
+  }
+  .hero .between {
+    gap: 8px;
+  }
+  .hero .row {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .hero .budget-select select {
+    font-size: 14px;
+  }
+}

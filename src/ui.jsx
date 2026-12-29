@@ -32,6 +32,93 @@ import { textOf, localDay, uid, download, parseRecord, formatError, safeURL } fr
 import { readSlot, writeSlot, pack, derive, unlock } from './vault'
 import './style.css'
 const Context = createContext()
+const names = [
+  '締切・査読・作業ログ',
+  '文献検索と原稿の照合',
+  '再提出と動作の比較',
+  '発表と質疑の練習',
+  '数値・引用のチェック',
+  '開発と利用料金の管理',
+]
+export function useFinder(factory) {
+  const { registry } = useApp()
+  React.useLayoutEffect(() => {
+    registry.current = factory
+    return () => {
+      registry.current = null
+    }
+  })
+}
+function Finder({ nav, go, close, registry, apps }) {
+  const [q, Q] = S(''),
+    [idx, P] = S(0)
+  const options = [
+    ...nav.map(([key, label, icon]) => ({ label, icon, type: '画面', action: () => go(key) })),
+    ...(registry.current?.() || []),
+    { label: 'アプリ一覧', icon: LayoutGrid, type: '切り替え', action: apps },
+  ]
+  const words = q.toLowerCase().normalize('NFKC').trim().split(/\s+/)
+  const list = options
+    .filter((item) => {
+      const val = [item.type, item.label, item.text].join(' ').normalize('NFKC').toLowerCase()
+      return words.every((w) => val.includes(w))
+    })
+    .slice(0, 40)
+  const choose = (i) => {
+    if (list[i]) {
+      close()
+      list[i].action()
+    }
+  }
+  return (
+    <Dialog title="クイック移動" close={close}>
+      <div className="search">
+        <Search size={17} />
+        <input
+          data-focus
+          type="search"
+          aria-label="画面・記録を探す"
+          value={q}
+          placeholder="画面・記録を探す"
+          onChange={(e) => {
+            Q(e.target.value)
+            P(0)
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              choose(idx)
+            }
+            if (['ArrowDown', 'ArrowUp'].includes(e.key) && list.length) {
+              e.preventDefault()
+              let j = (idx + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
+              P(j)
+              document.getElementById('hit-' + j)?.scrollIntoView({ block: 'nearest' })
+            }
+          }}
+        />
+      </div>
+      <div className="hitlist">
+        {list.map(({ label, icon: Icon, type }, i) => (
+          <button
+            type="button"
+            className={'choice ' + (i === idx ? 'current' : '')}
+            key={i}
+            id={'hit-' + i}
+            onClick={() => choose(i)}
+          >
+            {Icon ? <Icon size={17} /> : <ChevronRight size={16} />}
+            <span className="grow">{label}</span>
+            <small>{type}</small>
+          </button>
+        ))}
+        {!list.length && <p className="muted">見つかりません。語句を短くしてみてください。</p>}
+      </div>
+      <small>↑ ↓ で移動 ・ Enter で開く ・ Esc で閉じる</small>
+    </Dialog>
+  )
+}
 export const useApp = () => useContext(Context)
 export function Btn({ children, icon: Icon, variant = '', className = '', ...props }) {
   return (
@@ -138,7 +225,7 @@ export function FileBtn({
 }) {
   const ref = R()
   const [busy, b] = S(false)
-  const { fail } = useApp()
+  const [issue, problem] = S('')
   return (
     <>
       <input
@@ -152,10 +239,11 @@ export function FileBtn({
           e.target.value = ''
           if (!fs.length) return
           b(true)
+          problem('')
           try {
             await onFile(multiple ? fs : fs[0])
           } catch (err) {
-            fail(err)
+            problem(formatError(err))
           } finally {
             b(false)
           }
@@ -164,6 +252,12 @@ export function FileBtn({
       <Btn icon={icon} disabled={busy || disabled} onClick={() => ref.current.click()} {...props}>
         {busy ? '読込中…' : children}
       </Btn>
+      {issue && (
+        <div className="notice red between import-error" role="alert">
+          <span className="grow">{issue}</span>
+          <Btn icon={X} variant="icon ghost" aria-label="エラーを閉じる" onClick={() => problem('')} />
+        </div>
+      )}
     </>
   )
 }
@@ -185,9 +279,15 @@ export function Dialog({
   E(() => {
     const el = r.current
     el.showModal()
-    ;(el.querySelector('[data-focus]') || el.querySelector('input:not([hidden]),textarea'))?.focus()
+    ;(
+      el.querySelector('[data-focus]') ||
+      el.querySelector('input:not([hidden]):not([type=hidden]):not([type=file]),textarea')
+    )?.focus()
     return () => el.close()
   }, [])
+  E(() => {
+    if (err) r.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' })
+  }, [err])
   const inside = (
     <>
       <div className="between dialog-title">
@@ -228,9 +328,22 @@ export function Dialog({
     >
       {submit ? (
         <form
+          onKeyDown={(e) => {
+            if (
+              (e.metaKey || e.ctrlKey) &&
+              e.key === 'Enter' &&
+              !e.nativeEvent.isComposing &&
+              !disabled &&
+              !busy &&
+              !danger
+            ) {
+              e.preventDefault()
+              e.currentTarget.requestSubmit()
+            }
+          }}
           onSubmit={async (e) => {
             e.preventDefault()
-            if (busy) return
+            if (busy || disabled) return
             b(true)
             msg('')
             try {
@@ -264,7 +377,8 @@ export function useKeys(fn) {
         e.altKey ||
         e.metaKey ||
         e.isComposing ||
-        e.target.closest?.('input,textarea,select,button,[contenteditable=true]') ||
+        e.target.closest?.('input,textarea,select,[contenteditable=true]') ||
+        (e.target.closest?.('button') && !['ArrowLeft', 'ArrowRight'].includes(e.key)) ||
         document.querySelector('dialog[open]')
       )
         return
@@ -305,7 +419,6 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     [locked, l] = S(false),
     [fatal, f] = S(''),
     [lastUndo, u] = S(null),
-    [newSlot, create] = S(false),
     [importing, imp] = S(null)
   const current = R(null),
     timer = R(),
@@ -320,9 +433,30 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     n({ text, alert })
     timer.current = setTimeout(() => n(null), alert ? 8500 : 3200)
   }
+  const registry = R(null),
+    [generation, epoch] = S(0)
+  E(() => {
+    const onKey = (e) => {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'k' &&
+        !e.isComposing &&
+        !modal &&
+        store &&
+        !locked &&
+        !document.querySelector('dialog[open]')
+      ) {
+        e.preventDefault()
+        m('find')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [!!store, modal, locked])
   const personal = store?.slot === 'personal',
     mem = store?.slot === 'memory'
   const go = (id) => {
+    n((note) => (note?.alert ? note : null))
     p(id)
     window.scrollTo({ top: 0 })
     requestAnimationFrame(() => main.current?.focus({ preventScroll: true }))
@@ -330,7 +464,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
   function install(slot, data, rev = '', secret = null, first = false) {
     old.current = rev
     dead.current = false
-    const obj = { slot, data, secret }
+    const obj = { slot, data, secret, session: uid() }
     current.current = obj
     setStore(obj)
     u(null)
@@ -353,7 +487,6 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       return
     }
     if (!entry && slot === 'personal') {
-      create(true)
       m('create')
       return
     }
@@ -393,7 +526,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
   }, [theme])
   function set(next, undo = true) {
     const prev = current.current
-    if (!prev) return
+    if (!prev || store?.session !== prev.session) return
     const data = typeof next === 'function' ? next(prev.data) : next
     if (data === prev.data) return
     const obj = { ...prev, data }
@@ -479,6 +612,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       value={{
         page,
         go,
+        registry,
         data: store?.data,
         set,
         notify,
@@ -548,9 +682,18 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
               </div>
               <div className="row tight">
                 <button className="small-mode" onClick={() => (personal ? m('data') : start())}>
-                  {display}
-                  {personal ? '' : '切替'}
+                  {personal ? '自分用' : mem ? '一時' : 'デモ'} <ChevronRight size={11} />
                 </button>
+                <Btn
+                  variant="ghost find-btn"
+                  icon={Search}
+                  aria-label="クイック移動"
+                  onClick={() => m('find')}
+                >
+                  <span className="desktop">
+                    検索　<kbd>⌘ K</kbd>
+                  </span>
+                </Btn>
                 {undoButton}
                 <Btn
                   variant="ghost icon help-mobile"
@@ -569,7 +712,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                   {fatal}
                 </p>
               )}
-              <App key={store.slot} />
+              <App key={store.session + generation} />
             </main>
           </div>
         </div>
@@ -580,9 +723,19 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           {locked ? <Btn onClick={() => m('unlock')}>ロック解除</Btn> : '準備中…'}
         </div>
       )}
+      {modal === 'find' && (
+        <Finder {...{ registry, nav, go }} close={() => m('')} apps={() => m('apps')} />
+      )}
       {modal === 'guide' && (
         <Dialog title={cfg.title + ' の使い方'} close={() => m('')}>
           <PageHelp items={guide} />
+          <div className="notice">
+            <b>すばやく操作</b>
+            <p>
+              検索ボタンか ⌘ K（Ctrl K）で画面や記録を探せます。入力フォームは ⌘ Enter（Ctrl
+              Enter）でも保存できます。上部の戻る矢印で直前の変更を取り消せます。
+            </p>
+          </div>
           <div className="notice">{privacy} デモには架空の例を使用しています。</div>
           <div className="between">
             <Link href={'https://github.com/YutoSekiguchi/' + cfg.name}>GitHub・仕様</Link>
@@ -594,11 +747,24 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       )}
       {modal === 'apps' && (
         <Dialog title="アプリ一覧" close={() => m('')}>
-          {cfg.apps.map(([k, t]) => (
-            <Link key={k} className="app-link" href={'https://yutosekiguchi.github.io/' + k + '/'}>
-              {t}
-            </Link>
-          ))}
+          <div className="switch-apps">
+            {cfg.apps.map(([k, t], i) => (
+              <a
+                className="switch-app"
+                key={k}
+                href={'https://yutosekiguchi.github.io/' + k + '/'}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <img alt="" width={34} height={34} src={'./suite/' + k + '.svg'} />
+                <span className="grow">
+                  <b>{t}</b>
+                  <small>{names[i]}</small>
+                </span>
+                <ArrowUpRight size={15} />
+              </a>
+            ))}
+          </div>
           <small>アプリ間で作業データは自動共有されません。</small>
         </Dialog>
       )}
@@ -619,6 +785,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             install('personal', structuredClone(empty), value.id, key)
           }}
         >
+          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-workspace'} />
           <p>
             デモとは別に、この端末のブラウザに自動保存します。ブラウザのサイトデータを消すと記録も消えます。
           </p>
@@ -647,6 +814,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           save="開く"
           submit={(fd) => load('personal', fd.get('pass'))}
         >
+          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-workspace'} />
           <Field label="パスフレーズ">
             <input required name="pass" type="password" autoComplete="current-password" />
           </Field>
@@ -671,7 +839,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                 自分用に切り替え
               </Btn>
             )}
-            {store.slot !== 'demo' && <Btn onClick={() => switchTo('demo')}>デモへ戻る</Btn>}
+            {store.slot !== 'demo' && !store.secret && (
+              <Btn onClick={() => switchTo('demo')}>デモへ戻る</Btn>
+            )}
+            {store.secret && (
+              <Btn icon={Lock} onClick={() => switchTo('demo')}>
+                ロックしてデモへ
+              </Btn>
+            )}
             {!mem && <Btn onClick={() => switchTo('memory')}>一時モードを開く</Btn>}
           </div>
           <hr />
@@ -698,6 +873,9 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <hr />
           {themePicker}
           <div className="between">
+            <Btn icon={BookOpen} onClick={() => m('guide')}>
+              使い方
+            </Btn>
             <Btn icon={LayoutGrid} onClick={() => m('apps')}>
               アプリ一覧
             </Btn>
@@ -715,6 +893,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           save={modal === 'reset' ? '初期化する' : '復元する'}
           submit={() => {
             set(structuredClone(modal === 'restore' ? importing : store.slot === 'demo' ? demo : empty))
+            epoch((x) => x + 1)
             imp(null)
             m('')
             go(nav[0][0])
