@@ -3,6 +3,12 @@ export const phases = ['着想', '実験設計', '実験・収集', '分析', '�
 export const empty = { projects: [], tasks: [], reviews: [], notes: [] }
 export const validate = (d) =>
   !!d &&
+  (!d.timer ||
+    (Number.isFinite(d.timer.elapsed) &&
+      d.timer.elapsed >= 0 &&
+      (d.timer.start === null || Number.isFinite(d.timer.start)) &&
+      Array.isArray(d.tasks) &&
+      d.tasks.some((x) => x?.id === d.timer.task))) &&
   Object.keys(empty).every(
     (k) =>
       Array.isArray(d[k]) &&
@@ -16,7 +22,10 @@ export const validate = (d) =>
               x.links.every((l) => typeof l.label === 'string' && typeof l.url === 'string') &&
               phases.includes(x.phase)
             : d.projects.some((p) => p.id === x.pid)) &&
-          (!x.due || Number.isFinite(Date.parse(x.due))),
+          (k !== 'tasks' ||
+            (Number.isFinite(x.minutes) && x.minutes > 0 && typeof x.done === 'boolean')) &&
+          (k !== 'notes' || (typeof x.at === 'string' && Number.isFinite(Date.parse(x.at)))) &&
+          (!x.due || (typeof x.due === 'string' && Number.isFinite(Date.parse(x.due)))),
       ),
   )
 export const demo = {
@@ -182,4 +191,40 @@ export function dossier(data, project) {
     '## 資料',
     ...project.links.map((l) => '- ' + l.label + ' ' + l.url),
   ].join('\n\n')
+}
+
+export function elapsed(timer, now = Date.now()) {
+  if (!timer) return 0
+  return timer.elapsed + (timer.start === null ? 0 : Math.max(0, (now - timer.start) / 1000))
+}
+export function flipTimer(timer, now = Date.now()) {
+  return { task: timer.task, elapsed: elapsed(timer, now), start: timer.start === null ? now : null }
+}
+export function writeSession(d, text, seconds, finish, date = new Date().toISOString()) {
+  const task = d.tasks.find((x) => x.id === d.timer?.task)
+  if (!task || !Number.isFinite(seconds) || seconds < 0) throw Error('記録する時間を確認してください。')
+  const t = Math.round(seconds)
+  const display =
+    (Math.floor(t / 60) ? Math.floor(t / 60) + '分' : '') + (t % 60 || !t ? (t % 60) + '秒' : '')
+  const note = {
+    id: uid(),
+    pid: task.pid,
+    at: date,
+    title:
+      (finish ? '完了' : '作業') +
+      '　' +
+      task.title +
+      '（' +
+      display +
+      '）' +
+      (text.trim() ? '\n' + text.trim() : ''),
+    seconds: t,
+    taskId: task.id,
+  }
+  return {
+    ...d,
+    timer: null,
+    tasks: finish ? d.tasks.map((x) => (x.id === task.id ? { ...x, done: true } : x)) : d.tasks,
+    notes: [note, ...d.notes],
+  }
 }

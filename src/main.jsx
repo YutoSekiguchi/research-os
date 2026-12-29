@@ -59,6 +59,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Timer,
+  Play,
+  Pause,
+  Square,
 } from 'lucide-react'
 import { phases, demo, empty, validate, upcoming, asCalendar, schedule } from './model.js'
 const nav = [
@@ -89,7 +92,47 @@ const labels = { projects: '研究', tasks: 'タスク', reviews: '査読コメ�
 const dueBadge = (d) => (
   <Tag tone={!d ? 'gray' : daysLeft(d) < 0 ? 'red' : daysLeft(d) < 2 ? 'amber' : ''}>{countdown(d)}</Tag>
 )
-import { dossier } from './model'
+import { dossier, elapsed, flipTimer, writeSession } from './model'
+function FocusBar({ task, timer, set, stop }) {
+  const [now, nowIs] = S(Date.now)
+  E(() => {
+    nowIs(Date.now())
+    if (timer.start === null) return
+    const id = setInterval(() => nowIs(Date.now()), 500)
+    return () => clearInterval(id)
+  }, [timer])
+  const secs = elapsed(timer, now)
+  const paused = timer.start === null
+  return (
+    <div className="panel focusrow stack compact">
+      <div className="between">
+        <div className="grow">
+          <div className="row">
+            <Tag tone={paused ? 'gray' : secs > task.minutes * 60 ? 'amber' : 'green'}>
+              {paused ? '一時停止中' : secs > task.minutes * 60 ? '目安を超過' : '計測中'}
+            </Tag>
+            <b className="timer-count">{clock(secs)}</b>
+            <small>目安 {task.minutes}分</small>
+          </div>
+          <b>{task.title}</b>
+        </div>
+        <div className="row tight">
+          <Btn
+            icon={paused ? Play : Pause}
+            onClick={() => set((prev) => ({ ...prev, timer: flipTimer(prev.timer) }))}
+          >
+            {paused ? '再開' : '一時停止'}
+          </Btn>
+          <Btn icon={Square} variant="primary" onClick={() => stop(false)}>
+            止めて記録
+          </Btn>
+        </div>
+      </div>
+      <Meter value={secs} max={task.minutes * 60} label="目安に対する経過時間" />
+      <small>計測中はこのページを閉じている時間も含めます。記録前に修正できます。</small>
+    </div>
+  )
+}
 function App() {
   const { page, go, data: d, set, notify } = useApp(),
     [filter, F] = S(''),
@@ -106,6 +149,19 @@ function App() {
   const selected = project(detail)
   const active = d.projects.filter((p) => p.phase !== '完了')
   const [budget, slot] = S(0)
+  const [reviewTime, finishDialog] = S(null)
+  const focus = d.tasks.find((t) => t.id === d.timer?.task)
+  function startTime(t) {
+    if (d.timer) return
+    set({ ...d, timer: { task: t.id, start: Date.now(), elapsed: 0 } })
+    window.scrollTo({ top: 0 })
+  }
+  function stopTime(done) {
+    if (!d.timer) return
+    const frozen = d.timer.start === null ? d.timer : flipTimer(d.timer)
+    if (frozen !== d.timer) set({ ...d, timer: frozen })
+    finishDialog({ task: frozen.task, seconds: Math.round(frozen.elapsed), done })
+  }
   const pending = upcoming(d),
     fits = pending.filter((t) => !budget || t.minutes <= budget),
     next = fits[0]
@@ -145,6 +201,7 @@ function App() {
     if (k === 'projects')
       for (const key of ['tasks', 'reviews', 'notes'])
         data[key] = data[key].filter((r) => r.pid !== row.id)
+    if (data.timer && !data.tasks.some((t) => t.id === data.timer.task)) data.timer = null
     set(data)
     A(null)
     notify('削除しました。上部の矢印から元に戻せます')
@@ -166,8 +223,27 @@ function App() {
     }
     if (k === 'tasks')
       Object.assign(obj, { minutes: Number(fields.minutes), star: fd.has('star'), done: fd.has('done') })
-    if (k === 'notes') obj.at = row.at || new Date().toISOString()
+    if (k === 'tasks' && row.id && row.id === focus?.id && obj.done)
+      throw Error('時間を計測中です。「止めて記録」から完了にしてください。')
+    if (k === 'notes') {
+      obj.at = row.at || new Date().toISOString()
+      if (row.title !== obj.title) delete obj.fromTask
+    }
     const data = { ...d, [k]: replaceBy(d[k], obj) }
+    if (k === 'tasks' && obj.done !== !!row.done) {
+      data.notes = obj.done
+        ? [
+            {
+              id: uid(),
+              pid: obj.pid,
+              at: new Date().toISOString(),
+              title: '完了　' + obj.title,
+              fromTask: obj.id,
+            },
+            ...d.notes,
+          ]
+        : d.notes.filter((n) => n.fromTask !== obj.id)
+    }
     if (k === 'projects' && plan) {
       const gen = schedule(obj.due, obj.phase)
         .filter((t) => !data.tasks.some((v) => v.pid === obj.id && v.title === t.title))
@@ -200,6 +276,7 @@ function App() {
     if (k === 'tasks' && show === 'done' && !obj.done) H('open')
   }
   const done = (t) => {
+    if (focus?.id === t.id) return stopTime(true)
     const note = {
       id: uid(),
       pid: t.pid,
@@ -232,6 +309,15 @@ function App() {
             {project(t.pid)?.title} ・ {t.minutes}分{t.due ? ' ・ ' + dateText(t.due) : ''}
           </small>
         </div>
+        {!t.done && !focus && (
+          <Btn
+            icon={Play}
+            variant="ghost icon"
+            title="時間を計測"
+            aria-label={t.title + 'の時間を計測'}
+            onClick={() => startTime(t)}
+          />
+        )}
         {!t.done && dueBadge(t.due)}
       </div>
     )
@@ -397,6 +483,75 @@ function App() {
   ])
   return (
     <>
+      {focus && <FocusBar task={focus} timer={d.timer} set={set} stop={stopTime} />}
+      {reviewTime && focus?.id === reviewTime.task && (
+        <Dialog
+          title="作業時間を記録"
+          save="ログに保存"
+          close={() => finishDialog(null)}
+          extra={
+            <Btn
+              variant="warning ghost"
+              onClick={() => {
+                if (confirm('計測を破棄しますか？')) {
+                  set({ ...d, timer: null })
+                  finishDialog(null)
+                }
+              }}
+            >
+              破棄
+            </Btn>
+          }
+          submit={(fd) => {
+            const data = writeSession(
+              d,
+              String(fd.get('text')),
+              Number(fd.get('mins')) * 60 + Number(fd.get('secs')),
+              fd.has('mark'),
+            )
+            set(data)
+            finishDialog(null)
+            notify('時間とメモを作業ログに残しました')
+          }}
+        >
+          <h3>{focus.title}</h3>
+          <div className="grid2">
+            <Field label="作業時間（分）">
+              <input
+                type="number"
+                min="0"
+                step="1"
+                name="mins"
+                defaultValue={Math.floor(reviewTime.seconds / 60)}
+                required
+              />
+            </Field>
+            <Field label="秒">
+              <input
+                type="number"
+                min="0"
+                max="59"
+                step="1"
+                name="secs"
+                defaultValue={reviewTime.seconds % 60}
+                required
+              />
+            </Field>
+          </div>
+          <Field label="進んだこと・次にやること">
+            <textarea
+              name="text"
+              placeholder="図2まで確認した。次は統計量と本文の照合から。"
+              data-focus
+            />
+          </Field>
+          <label className="check">
+            <input type="checkbox" name="mark" defaultChecked={reviewTime.done} />
+            このタスクを完了にする
+          </label>
+          <small>キャンセルすると、タイマーは一時停止のまま残ります。</small>
+        </Dialog>
+      )}
       {page === 'today' && (
         <>
           <Heading
@@ -467,6 +622,11 @@ function App() {
                         {next.minutes}分 ・ {countdown(next.due)}
                       </div>
                       <div className="row tight">
+                        {!focus && (
+                          <Btn icon={Play} onClick={() => startTime(next)}>
+                            計測する
+                          </Btn>
+                        )}
                         <Btn onClick={() => open('tasks', next)}>調整</Btn>
                         <Btn icon={Check} onClick={() => done(next)}>
                           完了にする

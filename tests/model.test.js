@@ -34,3 +34,21 @@ test('status export only contains this project', () => {
   assert.ok(t.includes(demo.projects[0].title))
   assert.ok(!t.includes(demo.tasks.find((x) => x.pid === 'b').title))
 })
+
+import { elapsed, flipTimer, writeSession } from '../src/model.js'
+test('logged time excludes pauses and works after reloading or reviewing', () => {
+  let timer = { task: demo.tasks[0].id, elapsed: 1, start: 1000 }
+  assert.equal(elapsed(timer, 12500), 12.5)
+  timer = flipTimer(timer, 12500)
+  assert.equal(elapsed(timer, 80000), 12.5)
+  timer = flipTimer(timer, 81000)
+  const data = { ...demo, timer }
+  assert.ok(validate(data))
+  const result = writeSession(data, '確認を続ける', elapsed(timer, 132000), true)
+  assert.ok(result.tasks[0].done)
+  assert.equal(result.notes[0].seconds, 64)
+  assert.match(result.notes[0].title, /1分4秒/)
+  assert.equal(result.timer, null)
+  assert.ok(validate(result))
+  assert.equal(demo.tasks[0].done, false)
+})

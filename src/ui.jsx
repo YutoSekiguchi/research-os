@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import cfg from './config'
 import { textOf, localDay, uid, download, parseRecord, formatError, safeURL } from './data'
-import { readSlot, writeSlot, pack, derive, unlock } from './vault'
+import { readSlot, writeSlot, pack, derive, unlock, protectedFile, openProtected } from './vault'
 import './style.css'
 const Context = createContext()
 const names = [
@@ -419,7 +419,8 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     [locked, l] = S(false),
     [fatal, f] = S(''),
     [lastUndo, u] = S(null),
-    [importing, imp] = S(null)
+    [importing, imp] = S(null),
+    [protectedInput, chooseFile] = S(null)
   const current = R(null),
     timer = R(),
     serial = R(Promise.resolve()),
@@ -462,6 +463,8 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     requestAnimationFrame(() => main.current?.focus({ preventScroll: true }))
   }
   function install(slot, data, rev = '', secret = null, first = false) {
+    imp(null)
+    chooseFile(null)
     old.current = rev
     dead.current = false
     const obj = { slot, data, secret, session: uid() }
@@ -555,13 +558,32 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
         if (!pending.current) stat(dead.current ? '未保存' : '保存済み')
       })
   }
+  function snapshot() {
+    return { app: cfg.name, version: 1, data: current.current.data }
+  }
   function saveFile() {
     download(
       cfg.name + '-' + localDay() + '.json',
-      JSON.stringify({ app: cfg.name, version: 1, data: current.current.data }, null, 2),
+      JSON.stringify(snapshot(), null, 2),
       'application/json',
     )
   }
+  function backToData() {
+    imp(null)
+    chooseFile(null)
+    m('data')
+  }
+  function restoreRaw(raw) {
+    try {
+      const item = parseRecord(raw, cfg.name, empty, validate)
+      imp(item)
+      chooseFile(null)
+      m('restore')
+    } catch {
+      throw Error(cfg.title + ' のバックアップか、ファイルの内容を確認してください。')
+    }
+  }
+
   function revert() {
     if (lastUndo) {
       set(lastUndo, false)
@@ -852,24 +874,28 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <hr />
           <h3>バックアップ</h3>
           <div className="row">
+            <Btn icon={Lock} onClick={() => m('protect')}>
+              暗号化して保存
+            </Btn>
             <Btn icon={Download} onClick={saveFile}>
               JSONを書き出す
             </Btn>
             <FileBtn
-              accept=".json"
+              accept=".json,.vault"
               onFile={async (file) => {
-                try {
-                  imp(parseRecord(await textOf(file, 200), cfg.name, empty, validate))
-                  m('restore')
-                } catch {
-                  throw Error('読み込めません。正しいバックアップを確認してください。')
-                }
+                if (/\.vault$/i.test(file.name)) {
+                  chooseFile(file)
+                  m('unseal')
+                } else restoreRaw(await textOf(file, 200))
               }}
             >
               復元する
             </FileBtn>
           </div>
-          <small>書き出すファイルは暗号化されません。安全な場所に保管してください。{privacy}</small>
+          <small>
+            別の端末やブラウザでも、同じアプリから復元できます。通常のJSONは平文です。大切なデータには暗号化したファイル（.vault）をお使いください。
+          </small>
+          <small>{privacy}</small>
           <hr />
           {themePicker}
           <div className="between">
@@ -885,11 +911,55 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           </div>
         </Dialog>
       )}
+      {modal === 'protect' && (
+        <Dialog
+          title="暗号化して保存"
+          close={backToData}
+          save="ファイルを保存"
+          submit={async (fd) => {
+            const pass = fd.get('password')
+            if (pass !== fd.get('verify')) throw Error('パスフレーズが一致しません。')
+            const file = await protectedFile(snapshot(), pass)
+            download(cfg.name + '-' + localDay() + '.vault', file)
+            backToData()
+          }}
+        >
+          <p>「{display}」の現在の内容を保存します。復元にはここで決めたパスフレーズが必要です。</p>
+          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-backup'} />
+          <Field
+            label="バックアップ用パスフレーズ"
+            hint="8文字以上。ブラウザでの保存設定は変わりません。"
+          >
+            <input type="password" name="password" minLength={8} required autoComplete="new-password" />
+          </Field>
+          <Field label="パスフレーズをもう一度">
+            <input type="password" name="verify" minLength={8} required autoComplete="new-password" />
+          </Field>
+          <small>パスフレーズは再発行できません。安全な場所で管理してください。</small>
+        </Dialog>
+      )}
+      {modal === 'unseal' && protectedInput && (
+        <Dialog
+          title="暗号化したバックアップを開く"
+          close={backToData}
+          save="内容を確認"
+          submit={async (fd) =>
+            restoreRaw(JSON.stringify(await openProtected(protectedInput, fd.get('pass'))))
+          }
+        >
+          <p>{protectedInput.name}</p>
+          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-backup'} />
+          <Field label="保存時のパスフレーズ">
+            <input type="password" required name="pass" autoComplete="current-password" />
+          </Field>
+          <small>次の画面で「復元する」を選ぶまで、現在のデータは変わりません。</small>
+        </Dialog>
+      )}
       {['reset', 'restore'].includes(modal) && (
         <Dialog
           title={display + 'のデータを置き換えますか？'}
           danger
-          close={() => m('data')}
+          close={backToData}
           save={modal === 'reset' ? '初期化する' : '復元する'}
           submit={() => {
             set(structuredClone(modal === 'restore' ? importing : store.slot === 'demo' ? demo : empty))
@@ -901,6 +971,20 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           }}
         >
           <p>現在のデータは置き換えられます。必要なら先に書き出してください。</p>
+          {modal === 'restore' && (
+            <div className="notice stack compact">
+              <b>
+                復元先　{cfg.title} ・ {display}
+              </b>
+              <p>
+                {mem
+                  ? '一時モードでは保存されません。'
+                  : store.secret
+                    ? '復元後も現在のパスフレーズでブラウザ内に保存します。'
+                    : '復元先は暗号化されていません。暗号化ファイルのパスフレーズは引き継ぎません。'}
+              </p>
+            </div>
+          )}
           <Btn icon={Download} onClick={saveFile}>
             現在のJSONを書き出す
           </Btn>

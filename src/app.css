@@ -137,3 +137,24 @@
     font-size: 14px;
   }
 }
+
+.focusrow {
+  margin-bottom: 20px;
+  border-color: var(--accent);
+}
+.timer-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 21px;
+}
+@media (max-width: 530px) {
+  .focusrow .grow {
+    flex-basis: 100%;
+  }
+  .taskrow {
+    gap: 6px;
+  }
+  .taskrow .btn.icon {
+    width: 32px;
+    min-width: 32px;
+  }
+}
