@@ -30,6 +30,7 @@ import {
 import cfg from './config'
 import { textOf, localDay, uid, download, parseRecord, formatError, safeURL } from './data'
 import { readSlot, writeSlot, pack, derive, unlock, protectedFile, openProtected } from './vault'
+import { OfflineSettings, NetworkNote } from './offline'
 import './style.css'
 const Context = createContext()
 const names = [
@@ -729,6 +730,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
               </div>
             </div>
             <main tabIndex="-1" id="content" ref={main}>
+              <NetworkNote />
               {fatal && (
                 <p className="notice red" role="alert">
                   {fatal}
@@ -807,7 +809,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             install('personal', structuredClone(empty), value.id, key)
           }}
         >
-          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-workspace'} />
+          <input
+            type="text"
+            hidden
+            readOnly
+            autoComplete="username"
+            name="username"
+            value={cfg.name + '-workspace'}
+          />
           <p>
             デモとは別に、この端末のブラウザに自動保存します。ブラウザのサイトデータを消すと記録も消えます。
           </p>
@@ -836,7 +845,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           save="開く"
           submit={(fd) => load('personal', fd.get('pass'))}
         >
-          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-workspace'} />
+          <input
+            type="text"
+            hidden
+            readOnly
+            autoComplete="username"
+            name="username"
+            value={cfg.name + '-workspace'}
+          />
           <Field label="パスフレーズ">
             <input required name="pass" type="password" autoComplete="current-password" />
           </Field>
@@ -896,6 +912,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             別の端末やブラウザでも、同じアプリから復元できます。通常のJSONは平文です。大切なデータには暗号化したファイル（.vault）をお使いください。
           </small>
           <small>{privacy}</small>
+          <OfflineSettings />
           <hr />
           {themePicker}
           <div className="between">
@@ -925,7 +942,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           }}
         >
           <p>「{display}」の現在の内容を保存します。復元にはここで決めたパスフレーズが必要です。</p>
-          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-backup'} />
+          <input
+            type="text"
+            hidden
+            readOnly
+            autoComplete="username"
+            name="username"
+            value={cfg.name + '-backup'}
+          />
           <Field
             label="バックアップ用パスフレーズ"
             hint="8文字以上。ブラウザでの保存設定は変わりません。"
@@ -948,7 +972,14 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           }
         >
           <p>{protectedInput.name}</p>
-          <input type="hidden" autoComplete="username" name="username" value={cfg.name + '-backup'} />
+          <input
+            type="text"
+            hidden
+            readOnly
+            autoComplete="username"
+            name="username"
+            value={cfg.name + '-backup'}
+          />
           <Field label="保存時のパスフレーズ">
             <input type="password" required name="pass" autoComplete="current-password" />
           </Field>
