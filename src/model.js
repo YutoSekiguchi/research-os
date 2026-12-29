@@ -1,0 +1,161 @@
+import { localDay, daysLeft, uid } from './data.js'
+export const phases = ['着想', '実験設計', '実験・収集', '分析', '執筆', '査読対応', '発表準備', '完了']
+export const empty = { projects: [], tasks: [], reviews: [], notes: [] }
+export const validate = (d) =>
+  !!d &&
+  Object.keys(empty).every(
+    (k) =>
+      Array.isArray(d[k]) &&
+      d[k].every(
+        (x) =>
+          x &&
+          typeof x.id === 'string' &&
+          typeof x.title === 'string' &&
+          (k === 'projects'
+            ? Array.isArray(x.links) &&
+              x.links.every((l) => typeof l.label === 'string' && typeof l.url === 'string') &&
+              phases.includes(x.phase)
+            : d.projects.some((p) => p.id === x.pid)) &&
+          (!x.due || Number.isFinite(Date.parse(x.due))),
+      ),
+  )
+export const demo = {
+  projects: [
+    {
+      id: 'a',
+      title: 'ペンの重心と軌跡の精度',
+      venue: 'HCI 研究会',
+      phase: '発表準備',
+      due: localDay(8),
+      goal: '重心位置と、曲線をなぞる精度の関係を発表する。',
+      links: [],
+    },
+    {
+      id: 'b',
+      title: '学習者の再提出プロセス',
+      venue: 'IUI',
+      phase: '査読対応',
+      due: localDay(21),
+      goal: '採点コメントと、次の提出で変わった動作を対応付ける。',
+      links: [],
+    },
+    {
+      id: 'c',
+      title: 'スケッチによるテスト設計',
+      venue: 'UIST',
+      phase: '実験設計',
+      due: localDay(49),
+      goal: '意図した軌道を手描きで伝える手法を比較する。',
+      links: [],
+    },
+  ],
+  tasks: [
+    ['a', '発表の導入を3分で通す', 0, 25, 1],
+    ['a', '精度のグラフに単位を追記', 1, 20, 0],
+    ['b', '提出例を独立に分類する', 2, 45, 1],
+    ['b', '分析手順を図にまとめる', 6, 60, 0],
+    ['c', '予備実験の課題を2つ用意', 9, 45, 0],
+    ['a', '発表の流れを確定する', -2, 35, 0, true],
+    ['b', '分析対象の基準を決める', -1, 30, 0, true],
+  ].map(([pid, title, day, minutes, star, done], i) => ({
+    id: 't' + i,
+    pid,
+    title,
+    due: localDay(day),
+    minutes,
+    star: !!star,
+    done: !!done,
+  })),
+  notes: [
+    {
+      id: 'n',
+      pid: 'a',
+      title: '結果のグラフを統一した。次は、経路の話からペンの話へ自然につなぐ練習をする。',
+      at: new Date().toISOString(),
+    },
+  ],
+  reviews: [
+    {
+      id: 'r',
+      pid: 'b',
+      title: '再提出の定義と除外基準を明示してください。',
+      reviewer: 'R1',
+      answer: '同じ課題でコードに変更がある提出を対象とした。',
+      location: '3.2 分析対象',
+      state: '修正中',
+    },
+  ],
+}
+export function upcoming(d) {
+  const open = new Set(d.projects.filter((p) => p.phase !== '完了').map((p) => p.id))
+  return d.tasks
+    .filter((x) => !x.done && open.has(x.pid))
+    .sort(
+      (a, b) =>
+        daysLeft(a.due) - daysLeft(b.due) ||
+        Number(!!b.star) - Number(!!a.star) ||
+        a.minutes - b.minutes,
+    )
+}
+export function schedule(due, phase) {
+  const n = daysLeft(due)
+  if (!Number.isFinite(n) || n < 0) return []
+  const plan =
+    phase === '発表準備'
+      ? ['構成を決める', '図表を仕上げる', '通し練習と時間調整', '予備スライドと提出を確認']
+      : phase === '査読対応'
+        ? ['コメントを論点ごとに整理', '回答と修正を作成', '変更箇所と回答を照合', '共著者確認と再提出']
+        : [
+            '分析と主要図表の確定',
+            '原稿を通して書く',
+            '共著者に確認を依頼',
+            '体裁・数値・提出物を確認',
+            '提出と受領確認',
+          ]
+  return plan.map((title, i) => ({
+    title,
+    due: localDay(Math.floor((n * (i + 1)) / plan.length)),
+    minutes: [60, 90, 45, 30, 15][i],
+    star: false,
+    done: false,
+    id: uid(),
+  }))
+}
+export function asCalendar(tasks) {
+  const esc = (s) =>
+    s.replaceAll('\\', '\\\\').replaceAll(',', '\\,').replaceAll(';', '\\;').replaceAll('\n', '\\n')
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Research OS//Planner//JA',
+    ...tasks
+      .filter((t) => t.due && !t.done)
+      .flatMap((t) => [
+        'BEGIN:VEVENT',
+        'UID:' + esc(t.id) + '@research-os',
+        'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d+/g, ''),
+        'DTSTART;VALUE=DATE:' + t.due.replaceAll('-', ''),
+        'SUMMARY:' + esc(t.title),
+        'END:VEVENT',
+      ]),
+    'END:VCALENDAR',
+  ]
+  return (
+    lines
+      .map((line) => {
+        let out = '',
+          n = 0
+        for (const c of line) {
+          let k = new TextEncoder().encode(c).length
+          if (n + k > 74) {
+            out += '\r\n '
+            n = 1
+          }
+          out += c
+          n += k
+        }
+        return out
+      })
+      .join('\r\n') + '\r\n'
+  )
+}

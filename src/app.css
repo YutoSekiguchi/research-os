@@ -1,0 +1,101 @@
+.daystrip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.daystrip button {
+  padding: 12px 1px 9px;
+  border: 1px solid transparent;
+  background: var(--bg);
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  gap: 6px;
+}
+.daystrip b {
+  font-size: 19px;
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+}
+.daystrip .active {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.daystrip i {
+  display: block;
+  min-width: 7px;
+  height: 7px;
+  border-radius: 9px;
+  background: var(--accent);
+}
+.task-check {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.task-check:hover,
+.task-check.done {
+  background: var(--accent);
+  color: var(--paper);
+}
+.task-name {
+  text-align: left;
+  display: block;
+  line-height: 1.65;
+  font-weight: 570;
+  overflow-wrap: anywhere;
+}
+.task-name:hover {
+  text-decoration: underline;
+}
+.done + .grow .task-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.project-tile {
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+}
+.project-tile:hover {
+  border-color: var(--accent);
+}
+.log {
+  border-left: 3px solid var(--accent);
+  padding-left: 15px;
+}
+.project-tile .muted {
+  min-height: 38px;
+}
+.p-dot {
+  width: 9px;
+  height: 9px;
+  display: inline-block;
+  background: var(--accent);
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.subtle {
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (max-width: 500px) {
+  .daystrip {
+    gap: 3px;
+  }
+  .daystrip b {
+    font-size: 16px;
+  }
+  .taskrow .tag {
+    font-size: 11px;
+    padding: 2px 5px;
+  }
+}
