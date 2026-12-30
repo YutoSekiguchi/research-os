@@ -106,6 +106,7 @@ test('Mac catalog requires a same-origin session. Requests cannot choose arbitra
   const app = server({
     port: 0,
     root: resolve('tests/absent-test-fixture'),
+    study: { busyOn: (day) => (day === '2032-01-04' ? [[730, 780]] : null) },
     sync: async (kind) => {
       seen.push(kind)
       return []
@@ -143,6 +144,12 @@ test('Mac catalog requires a same-origin session. Requests cannot choose arbitra
   assert.match(home.headers['Cache-Control'], /no-store/)
   const token = home.data.match(/name="research-session" content="([0-9a-f]+)"/)[1]
   const headers = { 'x-research-session': token }
+  const hours = '/private/availability/2032-01-04'
+  assert.equal((await request(hours)).status, 403)
+  assert.equal((await request(hours, { ...headers, origin: 'https://example.org' })).status, 403)
+  assert.equal((await request(hours + '-extra', headers)).status, 404)
+  assert.deepEqual(JSON.parse((await request(hours, headers)).data), { periods: [[730, 780]] })
+  assert.equal((await request(hours, headers, {})).status, 404)
   // Reject origins from opaque documents, even with a session header.
   assert.equal(
     (await request('/private/refresh', { ...headers, origin: 'null' }, { kind: 'calendar' })).status,

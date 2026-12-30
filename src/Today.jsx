@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowRight,
+  CalendarClock,
   CalendarDays,
   Check,
   ChevronDown,
@@ -16,7 +17,8 @@ import { Btn, Switches, Link } from './ui'
 import { upcoming } from './model.js'
 import { recentWriting } from './writing.js'
 import { SessionEditor } from './Planner.jsx'
-import { filterPlan } from './planner.js'
+import { WorkPlanner } from './WorkPlanner.jsx'
+import { availableWork, filterPlan, homeWork } from './planner.js'
 import { dateText, daysLeft, safeURL } from './data.js'
 import { sourceLabel } from './intake.js'
 import { stamp } from './live.js'
@@ -27,7 +29,7 @@ const keyOf = (x) => x.key || x.id
 const dateShort = (day) => Number(day.slice(5, 7)) + '/' + Number(day.slice(8))
 const when = (day) =>
   !day ? '' : daysLeft(day) === 0 ? '今日' : daysLeft(day) === 1 ? '明日' : dateShort(day)
-function NextAction({ s, item: x, edit, paint }) {
+function NextAction({ s, item: x, edit, paint, slot }) {
   const [expanded, reveal] = useState(false)
   const p = s.d.projects.find((p) => p.id === x.pid)
   const record = s.records.find((r) => r.id === (x.record || x.fromRecord))
@@ -99,7 +101,7 @@ function NextAction({ s, item: x, edit, paint }) {
       )}
       <div className="now-options">
         {!s.d.timer && (
-          <Btn icon={Play} variant="small begin" onClick={start} aria-label={x.title + ' を始める'}>
+          <Btn icon={Play} variant="small begin" onClick={start} aria-description={x.title}>
             {s.rehearsalFor(x) ? '練習へ' : '始める'}
             <span>{x.minutes}分</span>
           </Btn>
@@ -119,9 +121,16 @@ function NextAction({ s, item: x, edit, paint }) {
           )
         )}
         {!active && (
-          <button className="text-skip" onClick={() => edit(x.key ? { suggestion: x } : { task: x })}>
+          <button
+            className="text-skip"
+            onClick={() =>
+              edit(slot ? { row: slot } : { work: x.key ? { suggestion: x } : { task: x } })
+            }
+            title={slot ? '作業枠を編集' : undefined}
+          >
             <Clock3 size={14} />
-            時間を確保
+            {slot ? when(slot.day) + ' ' + slot.time : '時間を確保'}
+            {slot && <Pencil size={13} />}
           </button>
         )}
       </div>
@@ -150,12 +159,18 @@ function TopWork({ s, budget, setBudget, paint, decisions }) {
   const [selected, pick] = useState('')
   const [work, edit] = useState(null)
   const [all, expand] = useState(false)
+  const [showFuture, includeFuture] = useState(false)
   const plain = upcoming(s.d)
-  const slots = s.dates
-    .filter((x) => x.day === s.b.today && x.slot && !x.done)
-    .flatMap((x) => x.work.map((y) => y.task || y.suggestion))
-  const tasks = [...new Set([...slots, ...plain, ...s.items])]
-  const visible = tasks.filter((x) => !budget || x.minutes <= budget)
+  const tasks = [...plain, ...s.items]
+  const queue = homeWork(
+    tasks.filter((x) => !budget || x.minutes <= budget),
+    s.dates,
+    s.b.today,
+    s.d.timer?.task,
+  )
+  const visible = showFuture ? [...queue.current, ...queue.future] : queue.current
+  const slotFor = (x) => queue.reserved.get(keyOf(x))
+  const unscheduled = availableWork(s.d, s.items, s.dates, s.b.today, { budget })
   const current = visible.find((x) => keyOf(x) === selected) || visible[0]
   const choices = visible.filter((x) => x !== current)
   return (
@@ -192,13 +207,35 @@ function TopWork({ s, budget, setBudget, paint, decisions }) {
         </div>
       </header>
       {current ? (
-        <NextAction key={keyOf(current)} item={current} paint={paint} s={s} edit={edit} />
+        <NextAction
+          key={keyOf(current)}
+          item={current}
+          paint={paint}
+          s={s}
+          edit={edit}
+          slot={slotFor(current)}
+        />
       ) : (
         <div className="now-empty">
           <p>
-            {budget ? 'この時間に収まる作業はありません。' : '今のところ、未完了の作業はありません。'}
+            {queue.future.length
+              ? '残りの作業は明日以降に予定されています。'
+              : budget
+                ? 'この時間に収まる作業はありません。'
+                : '今のところ、未完了の作業はありません。'}
           </p>
-          {budget ? (
+          {queue.future.length ? (
+            <Btn
+              variant="small"
+              icon={CalendarDays}
+              onClick={() => {
+                const next = slotFor(queue.future[0])
+                s.calendar(next.day, '', next.id)
+              }}
+            >
+              次の作業枠を開く
+            </Btn>
+          ) : budget ? (
             <Btn variant="small" onClick={() => setBudget(0)}>
               すべての時間を表示
             </Btn>
@@ -217,11 +254,16 @@ function TopWork({ s, budget, setBudget, paint, decisions }) {
       <div className="next-picks">
         {choices.slice(0, all ? choices.length : 2).map((x) => {
           const p = s.d.projects.find((p) => p.id === x.pid)
+          const slot = slotFor(x)
           return (
             <button key={keyOf(x)} onClick={() => pick(keyOf(x))} title={x.title}>
               <i style={{ background: p ? paint(p, s.d.projects.indexOf(p))[1] : 'var(--line)' }} />
               <span>{x.title}</span>
-              <small className={x.due && daysLeft(x.due) < 0 ? 'red' : ''}>{when(x.due)}</small>
+              <small className={x.due && daysLeft(x.due) < 0 ? 'red' : ''}>
+                {slot && (!x.due || slot.day <= x.due)
+                  ? (slot.day === s.b.today ? '' : when(slot.day) + ' ') + slot.slot.start
+                  : when(x.due)}
+              </small>
               <small>{x.minutes}分</small>
               <ChevronRight size={14} />
             </button>
@@ -235,6 +277,25 @@ function TopWork({ s, budget, setBudget, paint, decisions }) {
             <ChevronDown size={14} />
           </button>
         )}
+        {!!queue.future.length && (
+          <button
+            className="text-skip"
+            aria-pressed={showFuture}
+            onClick={() => {
+              includeFuture(!showFuture)
+              expand(!showFuture)
+            }}
+          >
+            <CalendarDays size={14} />
+            {showFuture ? '予定済みを隠す' : '明日以降に予定済み ' + queue.future.length + '件'}
+          </button>
+        )}
+        {unscheduled.length > 1 && (
+          <button className="text-skip" onClick={() => edit({ batch: true })}>
+            <CalendarClock size={15} />
+            予定を組む
+          </button>
+        )}
         {!!tasks.length && (
           <button className="text-skip" onClick={() => s.open('tasks')}>
             <Plus size={14} />
@@ -243,7 +304,17 @@ function TopWork({ s, budget, setBudget, paint, decisions }) {
         )}
       </div>
       {decisions}
-      {work && <SessionEditor s={s} request={{ work, day: s.b.today }} close={() => edit(null)} />}
+      {work?.batch ? (
+        <WorkPlanner
+          s={s}
+          day={s.b.today}
+          work={unscheduled}
+          close={() => edit(null)}
+          saved={(day, id) => s.calendar(day, '', id)}
+        />
+      ) : (
+        work && <SessionEditor s={s} request={{ ...work, day: s.b.today }} close={() => edit(null)} />
+      )}
     </section>
   )
 }

@@ -16,6 +16,12 @@ import {
   planningRows,
   changeSession,
   validSessions,
+  availableWork,
+  arrangeWork,
+  workWindow,
+  calendarView,
+  schedulingRows,
+  homeWork,
 } from '../src/planner.js'
 
 const lead = { ...newFolder('A'), role: '筆頭' }
@@ -132,6 +138,157 @@ test('free time skips overlapping and overnight events, supports adjacent sessio
   assert.deepEqual(freeTime(list, day, 25, now), { start: '12:00', end: '12:25' })
   assert.deepEqual(freeTime(list, addDays(day, 1), 25, now), { start: '', end: '' })
   assert.equal(conflict(list, addDays(day, 2), '01:00', '02:00').length, 0)
+})
+const now = new Date('2032-02-28T10:32:19')
+const hours = { day, start: '10:50', end: '12:40', gap: 5 }
+const task = (id, minutes, due = day, pid = lead.id) => ({ id, pid, minutes, due, title: id })
+
+test('work windows start in the future and roll into tomorrow late at night', () => {
+  assert.deepEqual(workWindow(day, now), { day, start: '09:00', end: '11:00', gap: 5 })
+  const before = addDays(day, -1)
+  assert.equal(workWindow(before, now).start, '10:35')
+  assert.equal(workWindow(before, new Date(before + 'T23:56')).day, day)
+  for (const patch of [
+    { day: '2032-02-30' },
+    { day: addDays(before, -1) },
+    { gap: -5 },
+    { start: '13:40' },
+    { end: '23:61' },
+    { day: before, start: '10:00', end: '10:30' },
+  ])
+    assert.ok(arrangeWork([], [], { ...hours, ...patch }, now).error)
+  const work = [{ task: task('a', 5) }]
+  assert.equal(
+    arrangeWork([], work, { ...hours, day: before, start: '10:00' }, now).slots[0].value.start,
+    '10:33',
+  )
+})
+
+test('shorter work backfills gaps across overlapping events without moving deadlines or accepting suggestions', () => {
+  const paper = { task: task('a', 25) }
+  const hint = { suggestion: { ...task('b', 10, addDays(day, 1), co.id), key: 'signal' } }
+  const skipped = { task: task('c', 5) }
+  const rows = [shared, { ...shared, id: 'later', time: '11:12–12:15' }]
+  const plan = arrangeWork(rows, [hint, paper, skipped], { ...hours, skipped: new Set(['task/c']) }, now)
+  assert.equal(plan.total, 35)
+  assert.deepEqual(
+    plan.slots.map((x) => [x.value.start, x.value.end]),
+    [
+      ['10:50', '11:00'],
+      ['12:15', '12:40'],
+    ],
+  )
+  assert.equal(plan.entries.find((x) => x.key === 'task/c').checked, false)
+  assert.equal(plan.timeline.filter((x) => x.occupied).length, 1)
+  assert.equal(plan.slots[0].value.sourceKey, 'signal')
+  assert.equal(plan.slots[1].value.taskId, 'a')
+  const updated = plan.slots.reduce((prev, { pid, value }) => changeSession(prev, pid, value), d)
+  assert.ok(validate(updated))
+  assert.equal(d.projects[0].sessions?.length || 0, 0)
+  assert.equal(updated.tasks, d.tasks)
+  assert.equal(updated.projects[1].sessions.length, 1)
+  assert.equal(hint.suggestion.due, addDays(day, 1))
+})
+test('do not assign a slot past a same-day timed deadline or presentation', () => {
+  const early = { task: { ...task('early', 10), follow: { time: '10:54' } } }
+  const bound = { suggestion: { ...task('bound', 11), key: 'bound' } }
+  const later = { task: task('later', 12) }
+  const past = { task: task('past', 7, addDays(day, -1)) }
+  const linked = { ...shared, work: [bound] }
+  const plan = arrangeWork([linked], [past, later, bound, early], hours, now)
+  assert.deepEqual(
+    plan.entries.map((x) => x.reason),
+    ['期限後', '期限前に空きなし', '期限前に空きなし', undefined],
+  )
+  assert.equal(plan.slots[0].value.start, '12:00')
+  const short = arrangeWork([linked], [bound], { ...hours, start: '10:49' }, now)
+  assert.equal(short.slots[0].value.end, '11:00')
+})
+test('retain rest time when placing work on both sides of an existing appointment', () => {
+  const busy = [{ ...shared, time: '11:00–11:03' }]
+  const work = [{ task: task('a', 20) }, { task: task('b', 6) }, { task: task('c', 3) }]
+  const plan = arrangeWork(busy, work, { ...hours, gap: 10, end: '11:28' }, now)
+  assert.deepEqual(
+    plan.slots.map((x) => x.value.taskId),
+    ['c', 'a'],
+  )
+  assert.equal(plan.entries.find((x) => x.key === 'task/b').reason, '空き不足')
+  const overnight = { ...shared, day: addDays(day, -1), endDay: day, time: '22:30–02/29 11:06' }
+  assert.equal(arrangeWork([overnight], work, hours, now).slots[0].value.start, '11:06')
+})
+test('unplanned work keeps project, author role and duration filters while suppressing duplicates', () => {
+  const archived = { ...newFolder('closed'), phase: '完了' }
+  const tasks = [
+    task('a', 7),
+    task('b', 5, day, co.id),
+    task('active', 5),
+    task('archived', 5, day, archived.id),
+    task('lost', 5, day, 'unknown'),
+    { ...task('done', 5), done: true },
+    { ...task('converted', 5), sourceKey: 'old' },
+  ]
+  const data = { ...d, projects: [...d.projects, archived], tasks, timer: { task: 'active' } }
+  const dates = [
+    { day, slot: { sourceKey: 'old' } },
+    { day: addDays(day, -1), slot: { taskId: 'a' } },
+  ]
+  const one = { ...task('c', 25), key: 'hint' }
+  const list = (scope) =>
+    availableWork(data, [one, { ...one }], dates, day, scope).map((x) => (x.task || x.suggestion).id)
+  assert.deepEqual(list(), ['a', 'b', 'c'])
+  assert.deepEqual(list({ role: 'coauthor' }), ['b'])
+  assert.deepEqual(list({ pid: lead.id, budget: 10 }), ['a'])
+  dates.push({ day, slot: { taskId: 'a' } }, { day: addDays(day, 3), slot: { sourceKey: 'hint' } })
+  assert.deepEqual(list(), ['b'])
+})
+test('the home queue shows reserved work once and restores it if urgency changes', () => {
+  const later = addDays(day, 1),
+    planned = task('a', 10, later),
+    same = task('b', 5)
+  const rows = [
+    { day, slot: { start: '12:00' }, work: [{ task: same }] },
+    { day: later, slot: { start: '09:00' }, work: [{ task: planned }] },
+  ]
+  const plain = task('c', 11)
+  const visible = homeWork([plain, planned, same], rows, day)
+  assert.deepEqual(visible.current, [same, plain])
+  assert.deepEqual(visible.future, [planned])
+  assert.equal(visible.reserved.get(same.id), rows[0])
+  assert.deepEqual(homeWork([{ ...planned, due: day }], rows, day).future, [])
+  assert.deepEqual(homeWork([plain, planned], rows, day, planned.id).current, [planned, plain])
+  assert.deepEqual(homeWork([planned], [], day).current, [planned])
+  assert.deepEqual(homeWork([planned], rows, later).current, [planned])
+})
+test('calendar resume validates filters and drops any text or source identifiers', () => {
+  const chosen = { day, mode: 'week', pid: co.id, role: 'coauthor', group: 'event' }
+  assert.deepEqual(
+    calendarView({ ...chosen, text: 'private', id: 'sourceKey', jump: 1 }, d.projects),
+    chosen,
+  )
+  for (const patch of [
+    { day: 'invalid' },
+    { mode: 'no' },
+    { role: 'lead' },
+    { group: 'unknown' },
+    { pid: 'no' },
+  ])
+    assert.equal(calendarView({ ...chosen, ...patch }, d.projects), null)
+  assert.equal(calendarView(null, d.projects, day).day, day)
+})
+test('private time intervals only affect placement and do not duplicate a visible meeting', async () => {
+  const rows = [{ ...shared, projects: [lead], work: [] }]
+  const periods = [[660, 720], [720, 735], [1390, 1440], [0, 2, 5], [1440, 3000], null]
+  const schedule = schedulingRows(rows, day, periods)
+  assert.equal(schedule.length, 3)
+  assert.equal(conflict(schedule, day, '11:15', '11:30').length, 1)
+  assert.equal(conflict(schedule, day, '23:58', '23:59').length, 1)
+  assert.equal(conflict(schedule, addDays(day, 1), '00:00', '00:30').length, 0)
+  assert.equal(freeTime(schedule, day, 15, new Date(day + 'T11:23:00')).start, '12:15')
+  const work = [{ task: task('a', 25) }]
+  assert.equal(arrangeWork(schedule, work, hours, now).slots[0].value.start, '12:15')
+  assert.equal(rows.length, 1)
+  assert.equal(schedulingRows(rows, day, null), rows)
+  assert.equal((await exportSchedule(rows)).includes('予定あり'), false)
 })
 test('ICS export keeps JST times, exclusive all-day ends and no raw source URLs', async () => {
   const rows = [

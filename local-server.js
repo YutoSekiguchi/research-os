@@ -224,6 +224,10 @@ export function server({
           })
           return streamFile(file, res)
         }
+        if (req.method === 'GET' && /^\/private\/availability\/\d{4}-\d{2}-\d{2}$/.test(route)) {
+          const day = route.slice(-10)
+          return json(res, 200, { periods: cloud?.busyOn?.(day) ?? null })
+        }
         if (route === '/private/updates') {
           if (req.method === 'GET') return json(res, 200, cloud?.view() || { enabled: false })
           if (

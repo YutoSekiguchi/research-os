@@ -112,8 +112,7 @@ export function Shortcuts({ title, items, icon: Icon, more }) {
           key={i}
           className={'shortcut' + (selected ? ' current' : '')}
           title={[label, detail].filter(Boolean).join(' ・ ')}
-          aria-label={title + 'から「' + label + '」を開く'}
-          aria-description={detail || undefined}
+          aria-description={title + 'から開く'}
           onClick={action}
         >
           {img ? (
@@ -1177,7 +1176,11 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
           </a>
 
           <aside className="rail" id="navigation" aria-label="ワークスペース">
-            <button className="brand" {...tooltip('アプリ一覧')} onClick={() => setModal('apps')}>
+            <button
+              className="brand"
+              {...tooltip(cfg.title + '　アプリ一覧')}
+              onClick={() => setModal('apps')}
+            >
               <img width="34" height="34" src="./icon.svg" alt="" />
               <span>{cfg.title}</span>
               <ChevronsUpDown size={16} />
@@ -1216,7 +1219,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
               <Btn
                 variant="ghost"
                 title="アプリを切り替え"
-                aria-label="アプリを切り替え"
+                aria-label="アプリ一覧"
                 icon={LayoutGrid}
                 onClick={() => setModal('apps')}
               >
@@ -1249,7 +1252,11 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
           </aside>
           <div className="stage">
             <div className="topbar">
-              <button className="mini-brand" {...tooltip('アプリ一覧')} onClick={() => setModal('apps')}>
+              <button
+                className="mini-brand"
+                {...tooltip(cfg.title + '　アプリ一覧')}
+                onClick={() => setModal('apps')}
+              >
                 <img src="./icon.svg" width="28" height="28" alt="" />
                 <span>{cfg.title}</span>
                 <ChevronDown size={13} />
@@ -1265,7 +1272,8 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
                 />
                 <button
                   className="find-field"
-                  aria-label="クイック移動"
+                  aria-description="クイック移動"
+                  aria-keyshortcuts="Control+k Meta+k"
                   onClick={() => setModal('find')}
                 >
                   <Search size={17} />

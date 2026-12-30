@@ -273,6 +273,43 @@ export async function drive({ client, config, router, previous, at }) {
     commentIssue: partial,
   }
 }
+// Use only the existing primary-calendar response. Keep an anonymous, merged
+// set of time ranges in memory, separate from the saved research events.
+export function primaryHours(rows, at) {
+  const first = Date.parse(dayInJapan(at) + 'T00:00:00+09:00')
+  const until = first + 185 * day
+  const moment = (x) =>
+    typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x)
+      ? Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/i.test(x) ? x : x + '+09:00')
+      : NaN
+  const intervals = []
+  for (const row of rows) {
+    if (
+      row.status === 'cancelled' ||
+      row.my_response_status === 'declined' ||
+      row.transparency === 'transparent' ||
+      row.show_as === 'free' ||
+      (row.event_type || row.eventType) === 'workingLocation' ||
+      row.all_day ||
+      row.is_all_day
+    )
+      continue
+    const a = moment(row.start),
+      b = moment(row.end)
+    if (!(b > a) || b <= first || a >= until) continue
+    const jstTime = (t) => (t - first) % day
+    if (jstTime(a) === 0 && jstTime(b) === 0) continue
+    intervals.push([Math.max(first, a), Math.min(until, b)])
+  }
+  const periods = []
+  for (const [a, b] of intervals.sort((a, b) => a[0] - b[0])) {
+    const last = periods.at(-1)
+    if (last && last[1] >= a) last[1] = Math.max(last[1], b)
+    else periods.push([a, b])
+  }
+  return { first, until, periods }
+}
+
 export async function calendar({ client, config, router, at, account, previous }) {
   const calendars = [
     'primary',
@@ -283,6 +320,7 @@ export async function calendar({ client, config, router, at, account, previous }
     ),
   ].slice(0, 8)
   const entries = []
+  const busyRows = []
   let limited = false
   for (const id of calendars) {
     const { all, more } = await googlePages(
@@ -301,13 +339,14 @@ export async function calendar({ client, config, router, at, account, previous }
     if (more) limited = true
     for (const row of all) {
       const item = calendarItem(row, router, id !== 'primary')
+      if (id === 'primary' && item?.kind !== 'deadline') busyRows.push(row)
       if (item) entries.push(item)
     }
   }
   if (limited)
     entries.push(...(previous?.entries || []).filter((x) => (x.endDay || x.day) >= dayInJapan(at, -30)))
   // A complete calendar read replaces the window, including removed dates.
-  return { entries: unique(entries), limited }
+  return { entries: unique(entries), limited, hours: primaryHours(busyRows, at) }
 }
 export async function slack({ client, config, router, previous, at }) {
   const s = config.slack

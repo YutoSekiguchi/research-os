@@ -52,7 +52,7 @@ import { groupOf, highlightProjects, keyOf, resolveRef, shelfOf } from './resear
 import { isLocal } from './library'
 import { conferenceLabel } from './venues'
 import { VenueLabel } from './VenueLabel'
-import { planningRows } from './planner'
+import { calendarView, planningRows } from './planner'
 import { Today, Resumes } from './Today'
 import { Workbench } from './Workbench'
 import { recentWriting } from './writing.js'
@@ -141,14 +141,37 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
     else browse()
   }
   const checkedResume = useRef(false)
+  useEffect(() => {
+    if (page !== 'calendar' || mode !== 'personal') return
+    const remember = () => {
+      try {
+        const view = calendarView(plan, d.projects, b.today)
+        if (view) sessionStorage.setItem('research-os:active-calendar', JSON.stringify(view))
+      } catch {
+        /* The calendar remains usable with storage disabled. */
+      }
+    }
+    window.addEventListener('pagehide', remember)
+    return () => window.removeEventListener('pagehide', remember)
+  }, [page, mode, plan, d.projects, b.today])
   const resume = useEffectEvent(() => {
     if (checkedResume.current) return
     checkedResume.current = true
     try {
       const raw = sessionStorage.getItem('research-os:active-draft')
+      const schedule = sessionStorage.getItem('research-os:active-calendar')
       sessionStorage.removeItem('research-os:active-draft')
-      if (!raw || location.hash || performance.getEntriesByType('navigation')[0]?.type !== 'reload')
-        return
+      sessionStorage.removeItem('research-os:active-calendar')
+      if (location.hash || performance.getEntriesByType('navigation')[0]?.type !== 'reload') return
+      if (schedule && mode === 'personal') {
+        const view = calendarView(JSON.parse(schedule), d.projects)
+        if (view) {
+          setPlan({ ...view, jump: uid() })
+          go('calendar')
+          return
+        }
+      }
+      if (!raw) return
       const saved = JSON.parse(raw)
       const project = d.projects.find((p) => p.id === saved.pid)
       if (saved.mode === mode && project?.writing?.some((x) => x.id === saved.docId)) {
@@ -688,8 +711,7 @@ function Folders({ s, rows, list = false }) {
             onDrop={(e) => e.currentTarget.classList.remove('is-drop')}
             onClick={() => s.visit(p.id)}
             style={{ '--ink': color[1], '--fold': color[2] }}
-            aria-label={p.title + ' を開く'}
-            aria-description={venue || undefined}
+            aria-description={p.title + ' を開く'}
           >
             <span className="folder-shadow" aria-hidden="true"></span>
             <span className="folder-tab" aria-hidden="true"></span>

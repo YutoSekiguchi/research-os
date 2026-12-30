@@ -207,6 +207,7 @@
   color: var(--accent);
 }
 .today-queue-bottom {
+  flex-wrap: wrap;
   min-height: 34px;
   gap: 6px 12px;
 }

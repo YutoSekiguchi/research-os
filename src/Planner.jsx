@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState, useMemo, useRef } from 'react'
 import {
   ArrowRight,
   ArrowUp,
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -21,8 +22,10 @@ import { labels, inRole, roles, sourceTime } from './live'
 import { validDay } from './intake'
 import { meetingDraft } from './writing.js'
 import { PresentationActions } from './ResearchView'
+import { WorkPlanner, useDaySchedule } from './WorkPlanner.jsx'
 import {
   addDays,
+  availableWork,
   calendarDays,
   offsetMonth,
   changeSession,
@@ -78,22 +81,26 @@ export function SessionEditor({ s, request, close, saved }) {
   )
   const [title, rename] = useState(previous?.title || item?.title || '')
   const [detail, write] = useState(previous?.detail || '')
-  const [time, adjust] = useState(() => previous || freeTime(s.dates, day, item?.minutes))
+  const { rows, checking, message } = useDaySchedule(s, day)
+  const [picked, adjust] = useState(previous || null)
+  const [length, resize] = useState(item?.minutes)
+  const time =
+    picked ||
+    freeTime(
+      rows.filter((x) => !row?.id || x.id !== row.id),
+      day,
+      length,
+    )
   const [dirty, mark] = useState(false)
   const { start, end } = time
-  const conflicts = conflict(s.dates, day, start, end, row?.id)
+  const conflicts = conflict(rows, day, start, end, row?.id)
   const hasProjects = !!s.d.projects.length
   const duration = () =>
     Math.round((Date.parse('2000-01-01T' + end) - Date.parse('2000-01-01T' + start)) / 60000)
-  function propose(date) {
+  function propose() {
     const minutes = duration()
-    adjust(
-      freeTime(
-        s.dates.filter((x) => x.id !== row?.id),
-        date,
-        minutes > 0 ? minutes : item?.minutes,
-      ),
-    )
+    resize(minutes > 0 ? minutes : item?.minutes)
+    adjust(null)
   }
   function apply(remove) {
     const value = {
@@ -110,6 +117,7 @@ export function SessionEditor({ s, request, close, saved }) {
           : {}),
     }
     if (!remove && !value.title) throw Error('作業名を入力してください。')
+    if (!remove && checking) return
     if (!remove && end <= start) throw Error('終了を開始より後の時刻にしてください。')
     s.set((prev) => changeSession(prev, pid, value, remove))
     close()
@@ -136,6 +144,7 @@ export function SessionEditor({ s, request, close, saved }) {
     <Dialog
       title={previous ? '作業枠を編集' : '作業時間を確保'}
       dirty={dirty}
+      disabled={checking}
       close={close}
       submit={() => apply(false)}
       save={previous ? '更新する' : '予定に入れる'}
@@ -198,7 +207,7 @@ export function SessionEditor({ s, request, close, saved }) {
             const d = e.target.value
             setDay(d)
             mark(true)
-            if (validDay(d) && !previous) propose(d)
+            if (validDay(d) && !previous) propose()
           }}
         />
       </Field>
@@ -225,20 +234,20 @@ export function SessionEditor({ s, request, close, saved }) {
         <button
           className="text-skip"
           type="button"
-          disabled={!validDay(day)}
+          disabled={!validDay(day) || checking}
           onClick={() => {
-            propose(day)
+            propose()
             mark(true)
           }}
         >
           <Clock3 size={15} />
-          研究の予定から空きを探す
+          空き時間を探す
         </button>
         {duration() > 0 && <small>{duration()}分</small>}
       </div>
       {!!conflicts.length && (
         <div className="notice" role="status">
-          時間が重なる予定　{conflicts.map((x) => x.title).join('、')}
+          時間が重なる予定　{[...new Set(conflicts.map((x) => x.title))].join('、')}
         </div>
       )}
       {(!start || !end) && <small>空きが見つからない場合は時刻か日付を変更してください。</small>}
@@ -252,9 +261,7 @@ export function SessionEditor({ s, request, close, saved }) {
           }}
         />
       </Field>
-      <small>
-        時刻は日本時間。ここに表示される研究の予定の範囲で確認します。保存先はこのブラウザのみです。
-      </small>
+      <small role="status">{message}日本時間・終日を除く。保存先はこのブラウザのみです。</small>
     </Dialog>
   )
 }
@@ -300,7 +307,7 @@ function CalendarGrid({ s, rows, days, day, select, week, month }) {
           <button
             key={d}
             data-day={d}
-            aria-label={
+            aria-description={
               dateText(d) +
               '　' +
               (entries.length
@@ -554,16 +561,7 @@ export function Planner({ s }) {
   const next = rows.find((x) => x.day > day)
   const prev = rows.findLast((x) => (x.endDay || x.day) < day)
   const choices = s.d.projects.filter((p) => inRole(p, role))
-  const tasks = [
-    ...s.d.tasks.filter((t) => !t.done && t.id !== s.d.timer?.task).map((task) => ({ task })),
-    ...s.items.map((suggestion) => ({ suggestion })),
-  ].filter((w) => {
-    const it = actionOf(w)
-    return (
-      (pid ? it.pid === pid : role === 'all' || choices.some((p) => p.id === it.pid)) &&
-      !s.dates.some((r) => r.slot && r.day >= today && r.work.some((ref) => actionOf(ref) === it))
-    )
-  })
+  const tasks = availableWork(s.d, s.items, s.dates, today, { pid, role })
   const reserve = () => edit({ day, pid })
   const title = mode === 'week' ? formatDay(days[0]) + ' 〜 ' + formatDay(days.at(-1)) : monthTitle(day)
   return (
@@ -788,6 +786,12 @@ export function Planner({ s }) {
                   </button>
                 )
               })}
+              {tasks.length > 1 && (
+                <button className="text-skip arrange-open" onClick={() => edit({ batch: true })}>
+                  <CalendarClock size={15} />
+                  まとめて予定を組む
+                </button>
+              )}
               {tasks.length > 5 && (
                 <button className="text-skip" onClick={() => s.go('tasks')}>
                   すべての作業を見る <ChevronRight size={14} />
@@ -797,13 +801,25 @@ export function Planner({ s }) {
           )}
         </aside>
       </div>
-      {!!editing && (
-        <SessionEditor
+      {editing?.batch ? (
+        <WorkPlanner
           s={s}
-          request={editing}
+          day={day}
+          work={tasks}
           close={() => edit(null)}
-          saved={(d, remove) => choose(remove ? day : d, '', false)}
+          saved={(day, id) => {
+            update({ day, id, group: '', text: '', jump: id })
+          }}
         />
+      ) : (
+        editing && (
+          <SessionEditor
+            s={s}
+            request={editing}
+            close={() => edit(null)}
+            saved={(d, remove) => choose(remove ? day : d, '', false)}
+          />
+        )
       )}
     </div>
   )

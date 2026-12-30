@@ -45,7 +45,6 @@ export function Ref({ s, item, large = false }) {
   const { r, v, page, external } = target
   const title = item.label || r.tag || r.name
   const pages = item.page && v.pages.length > 1
-  const label = title + (pages ? '　p. ' + page : '')
   const cover = large && v.cover
   const body = (
     <>
@@ -73,14 +72,14 @@ export function Ref({ s, item, large = false }) {
       title={desc}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={label + ' を開く（別タブ）'}
+      aria-description="別タブで開く"
     >
       {body}
     </a>
   ) : (
     <button
       className={cls}
-      aria-label={label + ' を開く'}
+      aria-description="資料を開く"
       title={desc}
       onClick={() => s.view(r.id, page, v.id)}
     >
@@ -141,8 +140,7 @@ function Tags({ s, p, paint }) {
       className="index-line"
       data-destination={p.id}
       onClick={() => s.visit(p.id)}
-      aria-label={p.title + ' を開く'}
-      aria-description={venue || undefined}
+      aria-description="研究フォルダを開く"
       style={{ '--ink': color }}
     >
       <NotebookIcon color={color} />
@@ -255,7 +253,7 @@ export function Directory({ s, rows, paint, grid }) {
                     <button
                       className="text-skip"
                       onClick={() => s.open('projects', { group: name === '未分類' ? '' : name })}
-                      aria-label={name + ' にフォルダを作る'}
+                      aria-label={'新規　' + name + ' にフォルダを作る'}
                     >
                       <Plus size={15} />
                       新規

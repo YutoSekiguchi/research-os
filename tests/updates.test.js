@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { canonical, digest, itemKey, dayInJapan, routing } from '../mac/route.js'
 import { readable, content, ServiceError, ConnectorSession } from '../mac/connector.js'
-import { checkAccount, mail, drive, calendar, slack } from '../mac/providers.js'
+import { checkAccount, mail, drive, calendar, slack, primaryHours } from '../mac/providers.js'
 import {
   calendarItem,
   commentItems,
@@ -187,6 +187,67 @@ test('a complete calendar read removes deleted events, and a change of start tim
     previous: { entries: [old] },
   })
   assert.equal(out.entries.length, 0)
+})
+test('only primary busy times survive and they do not add events to research folders', async () => {
+  const appointment = {
+    ...shared,
+    summary: 'Private appointment',
+    description: 'internal only',
+    visibility: 'private',
+  }
+  const other = { ...appointment, start: '2032-01-04T12:00:00+09:00', end: '2032-01-04T13:30:00+09:00' }
+  const skip = { ...other, start: '2032-01-04T09:00:00+09:00' }
+  const events = [
+    appointment,
+    other,
+    { ...skip, status: 'cancelled' },
+    { ...skip, my_response_status: 'declined' },
+    { ...skip, transparency: 'transparent' },
+    { ...skip, event_type: 'workingLocation' },
+    { ...skip, start: '2032-01-04', end: '2032-01-05' },
+    { ...skip, start: '2032-01-04T00:00:00+09:00', end: '2032-01-05T00:00:00+09:00' },
+    { ...skip, end: 'invalid' },
+    { ...skip, end: '2032-01-04T08:00:00+09:00' },
+  ]
+  const out = await calendar({
+    at: now,
+    account: me,
+    router,
+    config: { ...ns, google: { ...ns.google, calendars: ['team'] } },
+    client: { read: async (_, args) => ({ events: args.calendar_id === 'primary' ? events : [skip] }) },
+  })
+  assert.deepEqual(out.entries, [])
+  assert.deepEqual(out.hours.periods, [[Date.parse(other.start), Date.parse(appointment.end)]])
+  assert.ok(!/internal|Private|instance/.test(JSON.stringify(out)))
+})
+test('daily availability is clipped, never cached on disk, and cleared on switch-off', async (t) => {
+  const { root, file } = fixture(t)
+  const hours = primaryHours([{ start: '2032-01-04T14:35:01Z', end: '2032-01-04T15:29:59Z' }], now)
+  const transport = {
+    factory: fake,
+    clock: () => now,
+    async load(name) {
+      return { entries: [], ...(name === 'calendar' ? { hours } : {}) }
+    },
+  }
+  const service = createUpdates(root, transport)
+  assert.equal(service.busyOn('2032-01-04'), null)
+  await service.refresh()
+  assert.equal(service.view().sources.calendar.hasHours, true)
+  assert.deepEqual(service.busyOn('2032-01-04'), [[1415, 1440]])
+  assert.deepEqual(service.busyOn('2032-01-05'), [[0, 30]])
+  assert.deepEqual(service.busyOn('2032-01-06'), [])
+  assert.equal(service.busyOn('2032-02-30'), null)
+  assert.equal(service.busyOn('2033-01-04'), null)
+  assert.equal(service.view().items.length, 0)
+  assert.ok(!JSON.stringify(service.view()).includes(String(hours.periods[0][0])))
+  assert.ok(!/hours|periods|2032-01-04/i.test(readFileSync(file, 'utf8')))
+  const other = createUpdates(root, transport)
+  assert.equal(other.busyOn('2032-01-04'), null)
+  other.stop()
+  service.control({ action: 'toggle', source: 'calendar', enabled: false })
+  assert.equal(service.busyOn('2032-01-04'), null)
+  service.stop()
 })
 test('a paper number only routes within its own venue', () => {
   assert.deepEqual(router.match('Wave 2032  PaperID : 055 の採否結果').targets, ['beta'])

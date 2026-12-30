@@ -21,6 +21,23 @@ export function calendarDays(day, week = false) {
 }
 
 export const selectedDate = (x, day) => x.day <= day && (x.endDay || x.day) >= day
+
+// Persist only the view of a calendar on a same-tab reload. Search phrases,
+// event identifiers and links can contain personal material.
+export function calendarView(plan, projects, fallback) {
+  const { day = fallback, mode = 'month', role = 'all', pid = '', group = '' } = plan || {}
+  if (
+    !validDay(day) ||
+    !['month', 'week', 'list'].includes(mode) ||
+    !['all', 'lead', 'coauthor'].includes(role) ||
+    !['', 'deadline', 'event', 'work', 'slot', 'optional'].includes(group) ||
+    typeof pid !== 'string' ||
+    (pid && !projects.some((p) => p.id === pid && inRole(p, role)))
+  )
+    return null
+  return { day, mode, role, pid, group }
+}
+
 export const validClock = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 export function validSessions(rows) {
   return (
@@ -59,30 +76,257 @@ const range = (x) => {
   const m = x.time?.match(/^(\d{2}:\d{2})(?:[–—－〜~～-](?:\d{2}\/\d{2} )?(\d{2}:\d{2}))?$/)
   return m && validClock(m[1]) ? { start: m[1], end: validClock(m[2]) ? m[2] : '' } : {}
 }
+const toMinutes = (clock) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+export const clockAt = (n) =>
+  [Math.floor(n / 60), n % 60].map((v) => String(v).padStart(2, '0')).join(':')
+const nextStart = (now) => Math.ceil((now.getHours() * 60 + now.getMinutes() + 1) / 5) * 5
+
+// Work with half-open ranges so that the instant a meeting ends is available.
+// A date on its own is not evidence that the entire day is occupied.
+function occupied(rows, day, skip) {
+  return rows
+    .flatMap((row) => {
+      if ((skip && row.id === skip) || !selectedDate(row, day) || row.kind === 'deadline') return []
+      const bounds = range(row)
+      if (!bounds.start || !bounds.end) return []
+      const start = row.day < day ? 0 : toMinutes(bounds.start)
+      const end = row.endDay > day ? 1440 : toMinutes(bounds.end)
+      return end > start ? [{ row, start, end }] : []
+    })
+    .sort((a, b) => a.start - b.start)
+}
 export function conflict(rows, day, start, end, skip) {
   if (!validClock(start) || !validClock(end) || end <= start) return []
-  return rows.filter((x) => {
-    if (x.id === skip || !selectedDate(x, day) || x.kind === 'deadline') return false
-    const bounds = range(x)
-    return (
-      bounds.start &&
-      bounds.end &&
-      (x.day < day || bounds.start < end) &&
-      (x.endDay > day || bounds.end > start)
+  return occupied(rows, day, skip)
+    .filter((x) => x.start < toMinutes(end) && x.end > toMinutes(start))
+    .map((x) => x.row)
+}
+// Only pass the result to the controls that check a day's availability.
+// Agenda, search, export and reports always consume the original rows.
+export function schedulingRows(rows, day, periods) {
+  if (!validDay(day) || !Array.isArray(periods)) return rows
+  const known = occupied(rows, day)
+  const extra = periods.flatMap((r) => {
+    if (!Array.isArray(r) || r.length !== 2 || !r.every(Number.isInteger)) return []
+    const [start, end] = r
+    if (
+      start < 0 ||
+      end > 1440 ||
+      start >= end ||
+      known.some((x) => x.start <= start && x.end >= end && !x.row.slot)
     )
+      return []
+    return [
+      {
+        day,
+        endDay: end === 1440 ? addDays(day, 1) : day,
+        kind: 'busy',
+        time: clockAt(start) + '–' + clockAt(end % 1440),
+        title: 'Google カレンダー（予定あり）',
+      },
+    ]
   })
+  return extra.length ? [...rows, ...extra] : rows
 }
 export function freeTime(rows, day, minutes = 30, now = new Date()) {
-  const from =
-    day === localDay(0, now) ? Math.ceil((now.getHours() * 60 + now.getMinutes() + 1) / 5) * 5 : 0
+  const from = day === localDay(0, now) ? nextStart(now) : 0
   const size = Math.max(5, Math.min(720, Math.round(minutes) || 30))
-  const fmt = (n) => [Math.floor(n / 60), n % 60].map((v) => String(v).padStart(2, '0')).join(':')
+  const blocked = occupied(rows, day)
   for (let n = Math.max(9 * 60, from); n + size < 1440; n += 5) {
-    const start = fmt(n),
-      end = fmt(n + size)
-    if (!conflict(rows, day, start, end).length) return { start, end }
+    if (!blocked.some((x) => x.start < n + size && x.end > n))
+      return { start: clockAt(n), end: clockAt(n + size) }
   }
   return { start: '', end: '' }
+}
+
+const action = (w) => w.task || w.suggestion
+const keyOfWork = (w) => (w.task ? 'task/' + w.task.id : 'source/' + w.suggestion.key)
+
+// Only defer the item from the home queue if its reservation still fits.
+// An earlier deadline, a deleted slot or an active timer brings it straight back.
+export function homeWork(items, rows, today, active) {
+  const reserved = new Map()
+  for (const r of rows) {
+    if (!r.slot || r.done || r.day < today) continue
+    for (const w of r.work) {
+      const x = action(w),
+        key = x.key || x.id
+      if (!reserved.has(key)) reserved.set(key, r)
+    }
+  }
+  const current = [],
+    future = []
+  for (const x of items) {
+    const when = reserved.get(x.key || x.id)
+    if (when && when.day > today && (!x.due || x.due >= when.day) && !(active && x.id === active))
+      future.push(x)
+    else current.push(x)
+  }
+  const priority = (x) => {
+    const r = reserved.get(x.key || x.id)
+    if (active && x.id === active) return '0'
+    if (x.due && x.due < today) return '1'
+    if (r && r.day === today) return '2' + r.slot.start
+    return '3'
+  }
+  current.sort((a, b) => priority(a).localeCompare(priority(b)))
+  future.sort((a, b) => {
+    const row = (x) => reserved.get(x.key || x.id)
+    return orderDates(row(a), row(b))
+  })
+  return { current, future, reserved }
+}
+
+export function availableWork(data, items, dates, today, { pid = '', role = 'all', budget = 0 } = {}) {
+  const allowed = new Set(
+    data.projects
+      .filter((p) => p.phase !== '完了' && (!pid || p.id === pid) && inRole(p, role))
+      .map((p) => p.id),
+  )
+  const used = new Set()
+  for (const r of dates) {
+    if (!r.slot || r.day < today) continue
+    if (r.slot.taskId) used.add('task/' + r.slot.taskId)
+    if (r.slot.sourceKey) used.add('source/' + r.slot.sourceKey)
+    for (const w of r.work || []) used.add(keyOfWork(w))
+  }
+  return [
+    ...data.tasks.filter((t) => !t.done && t.id !== data.timer?.task).map((task) => ({ task })),
+    ...items.map((suggestion) => ({ suggestion })),
+  ].filter((w) => {
+    const it = action(w)
+    if (
+      !allowed.has(it.pid) ||
+      (budget && it.minutes > budget) ||
+      used.has(keyOfWork(w)) ||
+      (it.sourceKey && used.has('source/' + it.sourceKey))
+    )
+      return false
+    used.add(keyOfWork(w))
+    if (it.sourceKey) used.add('source/' + it.sourceKey)
+    return true
+  })
+}
+
+export function workWindow(day, now = new Date()) {
+  const today = localDay(0, now)
+  const first = day === today ? Math.max(540, nextStart(now)) : 540
+  const late = first > 23 * 60
+  const start = late ? 540 : first
+  return {
+    day: late ? addDays(today, 1) : day,
+    start: clockAt(start),
+    end: clockAt(Math.min(start + 120, 1439)),
+    gap: 5,
+  }
+}
+
+// Fit the most urgent work first. Keep spare time before a meeting available
+// for shorter items, including when a longer item cannot fit anywhere.
+export function arrangeWork(
+  rows,
+  work,
+  { day, start, end, gap, skipped = new Set() },
+  now = new Date(),
+) {
+  const today = localDay(0, now)
+  if (!validDay(day) || day < today) return { error: '今日以降の日付を指定してください。' }
+  if (!validClock(start) || !validClock(end) || start >= end)
+    return { error: '終了を開始より後の時刻にしてください。' }
+  if (![0, 5, 10, 15].includes(gap)) return { error: '休憩時間を選んでください。' }
+  const from = Math.max(toMinutes(start), day === today ? now.getHours() * 60 + now.getMinutes() + 1 : 0)
+  const to = toMinutes(end)
+  if (from >= to) return { error: 'この時間帯は過ぎています。日付か終了時刻を変えてください。' }
+  const busy = []
+  for (const x of occupied(rows, day)) {
+    const a = Math.max(from, x.start),
+      b = Math.min(to, x.end)
+    if (b <= a) continue
+    const last = busy.at(-1)
+    if (last && last.end >= a) last.end = Math.max(last.end, b)
+    else busy.push({ start: a, end: b })
+  }
+  let cursor = from
+  const free = []
+  for (const block of busy) {
+    if (cursor < block.start) free.push({ start: cursor, end: block.start })
+    cursor = block.end
+  }
+  if (cursor < to) free.push({ start: cursor, end: to })
+
+  const limits = new Map()
+  for (const row of rows) {
+    if (row.day !== day || row.slot || row.optional) continue
+    const time = range(row).start
+    if (!time) continue
+    for (const w of row.work || []) {
+      const key = keyOfWork(w)
+      limits.set(key, Math.min(limits.get(key) ?? 1440, toMinutes(time)))
+    }
+  }
+  const entries = work
+    .map((w) => {
+      const item = action(w),
+        key = keyOfWork(w)
+      const time = range({ time: item.liveTime || item.follow?.time }).start
+      const limit =
+        item.due === day ? Math.min(limits.get(key) ?? 1440, time ? toMinutes(time) : 1440) : 1440
+      const minutes = Math.max(1, Math.round(Number(item.minutes)) || 25)
+      return { key, item, minutes, limit, checked: !skipped.has(key), suggested: !!w.suggestion }
+    })
+    .sort(
+      (a, b) =>
+        (a.item.due || '9999-12-31').localeCompare(b.item.due || '9999-12-31') ||
+        a.limit - b.limit ||
+        Number(!!b.item.star) - Number(!!a.item.star),
+    )
+
+  const slots = []
+  let total = 0
+  for (const entry of entries) {
+    const { item, checked, minutes, limit, suggested } = entry
+    if (!checked) continue
+    if (item.due && item.due < day) {
+      entry.reason = '期限後'
+      continue
+    }
+    const i = free.findIndex((x) => x.start + minutes <= Math.min(x.end, limit))
+    if (i < 0) {
+      entry.reason = limit < to ? '期限前に空きなし' : '空き不足'
+      continue
+    }
+    const a = free[i].start,
+      b = a + minutes
+    entry.start = clockAt(a)
+    entry.end = clockAt(b)
+    slots.push({
+      pid: item.pid,
+      value: {
+        day,
+        start: entry.start,
+        end: entry.end,
+        title: item.title,
+        ...(suggested ? { sourceKey: item.key } : { taskId: item.id }),
+      },
+    })
+    total += minutes
+    // A break may straddle a short existing meeting. Pad both edges so
+    // backfilling an earlier gap also respects previously placed work.
+    for (const x of free) {
+      if (x.end <= a) x.end = Math.min(x.end, a - gap)
+      else if (x.start >= a) x.start = Math.max(x.start, b + gap)
+    }
+  }
+  slots.sort((a, b) => a.value.start.localeCompare(b.value.start))
+  const timeline = [
+    ...busy.map((x) => ({ ...x, label: '予定あり', occupied: true })),
+    ...slots.map(({ value }) => ({
+      start: toMinutes(value.start),
+      end: toMinutes(value.end),
+      label: value.title,
+    })),
+  ].sort((a, b) => a.start - b.start)
+  return { entries, slots, timeline, total, from, to }
 }
 
 // One occurrence can involve several folders and generate multiple pieces of work.

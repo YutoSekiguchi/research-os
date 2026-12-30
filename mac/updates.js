@@ -6,6 +6,7 @@ import { join, dirname, resolve } from 'node:path'
 import { ConnectorSession, ServiceError } from './connector.js'
 import { checkSettings, retrieve, services } from './providers.js'
 import { digest, itemKey, routing, compact } from './route.js'
+import { validDay } from '../src/intake.js'
 
 const minute = 60000
 const cacheName = 'research-updates.json'
@@ -142,6 +143,7 @@ export function createUpdates(
     timer,
     session,
     failure = ''
+  let hours = null
   let closed = false,
     refreshing = null
   const pending = new Set(),
@@ -160,7 +162,9 @@ export function createUpdates(
     const catalog = read(join(root, 'catalog.json'))
     options = checkSettings(read(setup), catalog)
     router = routing(options, catalog)
-    const { active, interval, ...rules } = options
+    const rules = { ...options }
+    delete rules.active
+    delete rules.interval
     const owner = digest('routing-2', rules, catalog.version)
     const empty = { version: 1, owner, sources: {} }
     store = empty
@@ -202,6 +206,7 @@ export function createUpdates(
         error: active ? s.error || '' : '',
         count: 0,
       }
+      if (name === 'calendar' && active && hours) sources[name].hasHours = true
       if (active) rows.push(...(s.entries || []))
     }
     const items = summarize(rows, options.adjust)
@@ -214,6 +219,18 @@ export function createUpdates(
       sources,
       items,
     }
+  }
+  function busyOn(day) {
+    if (closed || !options.active.calendar || !hours || !validDay(day)) return null
+    const a = Date.parse(day + 'T00:00:00+09:00')
+    if (a < hours.first || a >= hours.until) return null
+    const b = a + 1440 * minute
+    return hours.periods
+      .filter(([start, end]) => start < b && end > a)
+      .map(([start, end]) => [
+        Math.max(0, Math.floor((start - a) / minute)),
+        Math.min(1440, Math.ceil((end - a) / minute)),
+      ])
   }
   function valid(name, n) {
     return !closed && options.active[name] && generations.get(name) === n
@@ -289,11 +306,15 @@ export function createUpdates(
                   now,
                 )
                 if (!valid(name, n)) return
-                store.sources[name] = { ...result, lastGood: clock(), lastAttempt: now }
+                // Non-research availability never goes into the persistent snapshot.
+                const { hours: primary, ...cache } = result
+                if (name === 'calendar') hours = primary || null
+                store.sources[name] = { ...cache, lastGood: clock(), lastAttempt: now }
                 retry.delete(name)
               } catch (e) {
                 if (!valid(name, n)) return
                 const error = errorCode(e)
+                if (name === 'calendar' && ['account', 'auth'].includes(error)) hours = null
                 store.sources[name] = { entries: [], ...previous, error, lastAttempt: now }
                 retry.set(
                   name,
@@ -351,6 +372,7 @@ export function createUpdates(
     pending.delete(name)
     retry.delete(name)
     if (!enabled) {
+      if (name === 'calendar') hours = null
       delete store.sources[name]
       persist()
       if (!pending.size) session?.close()
@@ -360,6 +382,7 @@ export function createUpdates(
   return {
     enabled: true,
     view,
+    busyOn,
     control,
     refresh,
     start() {
@@ -370,6 +393,7 @@ export function createUpdates(
     },
     stop() {
       closed = true
+      hours = null
       clearInterval(timer)
       session?.close()
     },
