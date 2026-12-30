@@ -8,6 +8,7 @@ import {
   Folder,
   Layers3,
   Pin,
+  Play,
   Pencil,
   Plus,
   Trash2,
@@ -478,7 +479,19 @@ function Followup({ p, s }) {
       </RowTitle>
       <strong>{proposal.title}</strong>
       <p>{proposal.text}</p>
-      <References s={s} refs={proposal.refs} />
+      <div className="followup-start">
+        <References s={s} refs={proposal.refs} />
+        {!s.d.timer && !task?.done && (
+          <Btn
+            variant="small begin"
+            icon={Play}
+            aria-label={proposal.title + ' を始める'}
+            onClick={() => s.act(action, 'start')}
+          >
+            始める
+          </Btn>
+        )}
+      </div>
     </section>
   )
 }
@@ -585,7 +598,8 @@ export function Brief({ s, p, paint, tools, agenda, extra }) {
 }
 
 export function EditBrief({ s, p, close }) {
-  const [rows, change] = useState((p.points || []).map((row, i) => ({ ...row, index: i })))
+  const initial = (p.points || []).map((row, i) => ({ ...row, index: i }))
+  const [rows, change] = useState(initial)
   const docs = s.records.filter((r) => r.pid === p.id)
   const [selection, choose] = useState((p.related || []).slice())
   const [q, search] = useState('')
@@ -597,6 +611,10 @@ export function EditBrief({ s, p, close }) {
   return (
     <Dialog
       title="研究ノートを編集"
+      dirty={
+        JSON.stringify(rows) !== JSON.stringify(initial) ||
+        JSON.stringify(selection) !== JSON.stringify(p.related || [])
+      }
       close={close}
       wide
       submit={(fd) => {
@@ -658,7 +676,9 @@ export function EditBrief({ s, p, close }) {
             />
             <div className="ref-editor">
               {(r.refs || []).map((ref, j) => {
-                const found = resolveRef(s.records, ref)
+                // Keep the page control mounted even while a field is blank
+                // or outside the valid range. Native form validation handles it.
+                const found = resolveRef(s.records, { ...ref, page: 1 })
                 const pages = found?.v.pages.length || 0
                 return (
                   <div key={j}>
@@ -671,13 +691,13 @@ export function EditBrief({ s, p, close }) {
                           type="number"
                           min="1"
                           max={pages}
-                          defaultValue={ref.page || 1}
+                          value={ref.page ?? 1}
                           onChange={(e) => {
-                            const n = e.target.valueAsNumber
-                            if (n > 0 && n <= pages && Number.isInteger(n))
-                              setRow(i, {
-                                refs: r.refs.map((item, k) => (j === k ? { ...item, page: n } : item)),
-                              })
+                            const page =
+                              e.currentTarget.value === '' ? '' : e.currentTarget.valueAsNumber
+                            setRow(i, {
+                              refs: r.refs.map((item, k) => (j === k ? { ...item, page } : item)),
+                            })
                           }}
                           required
                         />

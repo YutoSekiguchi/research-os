@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { empty, validate } from '../src/model.js'
-import { newFolder, guessProject } from '../src/intake.js'
+import { empty, validate, writeSession } from '../src/model.js'
+import { newFolder, guessProject, suggestionKey, takeAction, suggestedWork } from '../src/intake.js'
 import { addVersions, attachSeed, processFile, availableBytes } from '../src/library.js'
 import {
   chapterMarkdown,
@@ -221,4 +221,31 @@ test('a citation does not silently shift to an unrelated edition after removal',
   r.versions = [{ ...r.versions[0], id: 'replacement', seedId: undefined, pages: ['other', 'edition'] }]
   assert.equal(resolveRef(data.library, { id: 'book', page: 2 }), null)
   assert.equal(resolveRef(data.library, { id: r.id, page: 2 }).v.id, 'replacement')
+})
+
+test('a consideration stays optional and starts a single tracked session without typing a task', () => {
+  const data = attachSeed(empty, catalog())
+  const p = data.projects[0]
+  const { title } = p.followup
+  const key = suggestionKey('proposal', p.id, title)
+  const action = { kind: 'proposal', title, pid: p.id, key, record: data.library[0].id }
+  assert.equal(
+    suggestedWork(data).some((x) => x.key === key),
+    false,
+  )
+  assert.equal(data.tasks.length, 0)
+  const started = takeAction(data, action, 'start')
+  assert(validate(started))
+  assert.equal(started.tasks[0].id, started.timer.task)
+  assert.equal(started.tasks[0].fromRecord, data.library[0].id)
+  assert.equal(takeAction(started, action, 'start'), started)
+  const saved = writeSession(started, '手順を確認した', 132, false)
+  const resumed = takeAction(saved, action, 'start')
+  assert.equal(resumed.tasks.length, 1)
+  assert.equal(resumed.timer.task, started.timer.task)
+  const done = writeSession(resumed, '確認を終えた', 18, true)
+  assert(validate(done))
+  assert.equal(done.tasks[0].done, true)
+  assert.equal(done.notes.length, 2)
+  assert.equal(takeAction(done, action, 'start'), done)
 })

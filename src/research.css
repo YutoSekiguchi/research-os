@@ -435,6 +435,19 @@
   background: var(--soft);
   border-radius: 6px;
 }
+.followup-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+}
+.followup-start .paper-refs {
+  margin: 0;
+}
+.followup-start > .btn {
+  margin-left: auto;
+}
 .followup .paper-heading {
   border: 0;
   min-height: 25px;

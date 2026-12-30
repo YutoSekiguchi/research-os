@@ -173,10 +173,16 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
       return
     }
     const params = new URLSearchParams(route)
+    const missing = (message) => {
+      // Wait for the first catalog import so a valid deep link is retained.
+      if (!d.localImport && b.device.count) return
+      history.replaceState(null, '', location.pathname + location.search)
+      notify(message, true)
+    }
     const dest = params.get('project')
     if (dest) {
       const project = d.projects.find((p) => keyOf(p) === dest)
-      if (!project) return
+      if (!project) return missing('このブラウザにリンク先の研究フォルダがありません。')
       const which = params.get('tab')
       visit(
         project.id,
@@ -188,12 +194,15 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
       return
     }
     const id = params.get('material')
-    const r = id && records.find((x) => x.localSeed === id)
-    if (!r) return
-    const p = Number(params.get('page'))
+    if (!id) return
+    const r = records.find((x) => x.localSeed === id)
+    if (!r) return missing('このブラウザにリンク先の資料がありません。')
+    const requested = Number(params.get('page'))
+    const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1
     visit(r.pid, 'files')
-    const target = resolveRef(records, { id })
-    view(r.id, Number.isSafeInteger(p) && p > 0 ? p : 1, target?.v.id || '')
+    const target = resolveRef(records, { id, page })
+    if (!target) return missing('指定された版またはページが見つかりません。資料の一覧をご確認ください。')
+    view(r.id, target.page, target.v.id)
     history.replaceState(null, '', location.pathname + location.search)
   })
   useEffect(() => {
