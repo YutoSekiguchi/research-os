@@ -11,6 +11,7 @@ export const sourceLabel = {
   file: '資料',
   checkpoint: '目標',
   plan: '作業の目安',
+  proposal: '研究案',
   calendar: '予定',
   github: 'GitHub',
   code: 'コード',
@@ -346,13 +347,25 @@ export function extract(
   return found
 }
 export function guessProject(projects, hint = '') {
-  const text = norm(hint)
+  // Treat typography variants alike while preventing a short venue name
+  // from winning over a distinctive paper title or a project identifier.
+  const fold = (t) => norm(t).replace(/[‐‑‒–—_./-]+/gu, '')
+  const text = fold(hint)
   if (!text) return ''
-  const score = (p) =>
-    [p.title, p.venue, ...(p.aliases || [])].reduce((m, s) => {
-      const term = norm(s)
-      return term.length >= 2 && text.includes(term) ? Math.max(m, term.length) : m
-    }, 0)
+  const weight = (s) => {
+    const term = fold(s)
+    if (term.length < 2 || !text.includes(term)) return 0
+    if (/^[a-z]{2,5}$/.test(term)) {
+      const clean = String(hint).normalize('NFKC').toLowerCase()
+      if (!new RegExp('(?:^|[^a-z])' + term + '(?![a-z])').test(clean)) return 0
+    }
+    return term.length
+  }
+  const score = (p) => {
+    const specific = Math.max(0, ...(p.anchors || []).map(weight))
+    const plain = Math.max(0, ...[p.title, p.venue, ...(p.aliases || [])].map(weight))
+    return specific ? 1000 + specific : plain
+  }
   const found = projects
     .filter((p) => p.phase !== '完了')
     .map((p) => [p.id, score(p)])

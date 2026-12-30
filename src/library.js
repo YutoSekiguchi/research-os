@@ -1,3 +1,4 @@
+import { validBrief, validFiling, shelfOf } from './research.js'
 import { localDay, uid, safeURL } from './data.js'
 import {
   extract,
@@ -87,7 +88,7 @@ export async function mac(path, body) {
     }
   }
   if (!r.ok) throw Error('Mac との接続を確認し、ページを開き直してください。')
-  return path.startsWith('files/') ? r.blob() : r.json()
+  return path.startsWith('files/') || path.startsWith('arrival/') ? r.blob() : r.json()
 }
 export async function bytesFor(v) {
   if (v.localId) {
@@ -167,6 +168,10 @@ export function linkVersion(url, name, kind = 'link') {
     signals: [],
   }
 }
+async function digestFor(file) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))
+  return Array.from(hash, (x) => x.toString(16).padStart(2, '0')).join('')
+}
 export async function processFile(f, progress = () => {}, override = '') {
   const ext = extension(f.name)
   if (!allowed.split(',').includes('.' + ext)) throw Error('この種類のファイルは登録できません。')
@@ -175,11 +180,7 @@ export async function processFile(f, progress = () => {}, override = '') {
   const at = new Date().toISOString(),
     anchor = localDay(0, f.lastModified || Date.now())
   // Compare copies of a linked original without storing its bytes a second time.
-  let digest = ''
-  if (globalThis.crypto?.subtle) {
-    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))
-    digest = Array.from(hash, (x) => x.toString(16).padStart(2, '0')).join('')
-  }
+  const digest = globalThis.crypto?.subtle ? await digestFor(f) : ''
   const version = {
     digest,
     id: uid(),
@@ -293,17 +294,28 @@ export async function processFile(f, progress = () => {}, override = '') {
   version.body = await encode(f)
   return version
 }
-export function librarySize(d) {
+export function librarySize(d, includeOriginals = true) {
   return (d.library || []).reduce(
-    (n, r) => n + r.versions.reduce((m, v) => m + (v.body ? v.size || 0 : 0), 0),
+    (n, r) =>
+      n +
+      r.versions.reduce(
+        (m, v) => m + (v.body && (includeOriginals || !v.importedOriginal) ? v.size || 0 : 0),
+        0,
+      ),
     0,
   )
+}
+export function availableBytes(d) {
+  return Math.max(0, Math.min(96 * 1048576 - librarySize(d, false), 300 * 1048576 - librarySize(d)))
 }
 export function addVersions(
   d,
   versions,
-  { pid = '', recordId = '', folder = '', existingOnly = false } = {},
+  { pid = '', recordId = '', folder = '', collection = '', existingOnly = false } = {},
 ) {
+  const shelf = String(collection || '')
+    .trim()
+    .slice(0, 80)
   const target = d.library?.find((x) => x.id === recordId)
   if (recordId && !target) throw Error('保存先が見つかりません。')
   const matched =
@@ -318,7 +330,7 @@ export function addVersions(
       : '')
   if (existingOnly && !matched) throw Error('登録先を選択してください。')
   const { p, projects } = matchOrCreate(d, matched, fallback)
-  let bytes = librarySize(d)
+  let remaining = availableBytes(d)
   let library = [...(d.library || [])]
   let added = 0,
     updated = 0,
@@ -329,6 +341,7 @@ export function addVersions(
       library.find(
         (r) =>
           r.pid === p.id &&
+          (!shelf || shelfOf(r) === shelf) &&
           ((v.body &&
             current(r).name === v.name &&
             (!v.path || !current(r).path || v.path === current(r).path)) ||
@@ -361,12 +374,21 @@ export function addVersions(
       duplicates++
       continue
     }
-    bytes += v.body ? v.size : 0
-    if (bytes > 96 * 1048576)
-      throw Error('登録済みファイルと合わせて96 MBを超えます。元の資料へのリンクも登録できます。')
+    remaining -= v.body ? v.size : 0
+    if (remaining < 0)
+      throw new RangeError(
+        '登録済みファイルと合わせて96 MBを超えます。元の資料へのリンクも登録できます。',
+      )
     const record = orig
       ? { ...orig, versions: [v, ...orig.versions] }
-      : { id: uid(), pid: p.id, name: v.name, kind: v.kind, versions: [v] }
+      : {
+          id: uid(),
+          pid: p.id,
+          name: v.name,
+          kind: v.kind,
+          versions: [v],
+          ...(shelf ? { collection: shelf } : {}),
+        }
     if (orig) updated++
     else added++
     library = [record, ...library.filter((r) => r.id !== record.id)]
@@ -384,6 +406,15 @@ export function validLibrary(d) {
   const str = (v) => typeof v === 'string'
   const opt = (x, k) => x[k] === undefined || str(x[k])
   return (
+    (d.finderSeen === undefined ||
+      (Array.isArray(d.finderSeen) &&
+        d.finderSeen.length <= 20000 &&
+        d.finderSeen.every((id) => str(id) && /^[a-f0-9]{64}$/.test(id)))) &&
+    (d.reading === undefined ||
+      (Array.isArray(d.reading) &&
+        d.reading.every(
+          (x) => x && str(x.record) && str(x.version) && Number.isSafeInteger(x.page) && x.page > 0,
+        ))) &&
     (!d.rules ||
       (Array.isArray(d.rules) &&
         d.rules.every(
@@ -400,6 +431,7 @@ export function validLibrary(d) {
             d.projects.some((p) => p.id === r.pid) &&
             Array.isArray(r.versions) &&
             r.versions.length > 0 &&
+            validFiling(r) &&
             r.versions.every(
               (v) =>
                 v &&
@@ -412,6 +444,10 @@ export function validLibrary(d) {
                 str(v.at) &&
                 Number.isFinite(Date.parse(v.at)) &&
                 opt(v, 'body') &&
+                opt(v, 'finderId') &&
+                opt(v, 'finderRevision') &&
+                (v.importedOriginal === undefined ||
+                  (v.importedOriginal === true && !!v.body && !v.localId)) &&
                 opt(v, 'localId') &&
                 (!v.localId || /^[a-zA-Z0-9_-]+\.[a-z0-9]+$/.test(v.localId)) &&
                 (!v.digest || (str(v.digest) && /^[0-9a-f]{64}$/.test(v.digest))) &&
@@ -447,6 +483,7 @@ export function validLibrary(d) {
         ))) &&
     d.projects.every(
       (x) =>
+        validBrief(x) &&
         opt(x, 'goal') &&
         opt(x, 'venue') &&
         opt(x, 'color') &&
@@ -479,6 +516,11 @@ export function validLibrary(d) {
 }
 export function attachSeed(d, seed) {
   if (!seed?.folders?.length || d.localImport === seed.version) return d
+  // An automatic update must not resurrect folders or materials removed
+  // from an earlier edition. An explicit re-import clears localImport.
+  const previous = d.localImport && d.localImport === seed.previous?.version ? seed.previous : null
+  const earlierProjects = new Set(previous?.projects || [])
+  const earlierRecords = new Set(previous?.files || [])
   let next = {
     ...d,
     localImport: seed.version,
@@ -486,10 +528,34 @@ export function attachSeed(d, seed) {
     library: [...(d.library || [])],
   }
   for (const f of seed.folders) {
-    const found = next.projects.find((p) => p.localId === f.id || p.title === f.title)
+    const original = next.projects.find((p) => p.localId === f.id)
+    if (!original && earlierProjects.has(f.id)) continue
+    const found = original || next.projects.find((p) => !p.localId && p.title === f.title)
+    const info = {}
+    for (const key of [
+      'group',
+      'role',
+      'destinations',
+      'question',
+      'summary',
+      'short',
+      'period',
+      'priority',
+      'anchors',
+      'points',
+      'picks',
+      'events',
+      'related',
+      'followup',
+    ]) {
+      if (f[key] !== undefined) info[key] = f[key]
+    }
+    // Fields that predate the indexed edition are upgraded only if their
+    // initial values still match. Folder and record identifiers never change.
     const p = found || {
       ...newFolder(f.title, f.phase),
       localId: f.id,
+      ...info,
       goalSource: f.source,
       relatedApps: f.tools || [],
       coach: f.coach || '',
@@ -502,19 +568,62 @@ export function attachSeed(d, seed) {
       color: f.color || '',
     }
     if (!found) next.projects.push(p)
-    else if (found.localId === f.id) {
-      // Only enrich existing references. User edits to names, goals and stages take priority.
+    else {
       const enriched = {
+        ...info,
         ...found,
+        localId: f.id,
         coach: found.coach || f.coach || '',
         checker: found.checker || f.checker || '',
+      }
+      if (found.localId === f.id) {
+        for (const k of [
+          'title',
+          'phase',
+          'goal',
+          'venue',
+          'aliases',
+          'color',
+          'links',
+          'coach',
+          'checker',
+        ]) {
+          if (!f.previous || !Object.hasOwn(f.previous, k) || f[k] === undefined) continue
+          if (JSON.stringify(found[k]) === JSON.stringify(f.previous[k])) {
+            if (k === 'title' && next.projects.some((x) => x !== found && x.title === f.title)) continue
+            enriched[k] = f[k]
+            if (k === 'goal') enriched.goalSource = f.source
+          }
+        }
+        if (!found.briefEdited) {
+          for (const k of [
+            'points',
+            'events',
+            'related',
+            'picks',
+            'followup',
+            'anchors',
+            'summary',
+            'question',
+            'period',
+            'priority',
+          ]) {
+            if (k in info) enriched[k] = info[k]
+          }
+        }
+        if (f.tools) enriched.relatedApps = [...new Set([...(found.relatedApps || []), ...f.tools])]
       }
       next.projects = next.projects.map((x) => (x === found ? enriched : x))
     }
     for (const r of f.files || []) {
       const existing = next.library.find((x) => x.localSeed === r.id)
+      if (!existing && earlierRecords.has(r.id)) continue
+      const filing = {}
+      for (const key of ['collection', 'caption', 'citation', 'tag', 'report', 'credit', 'priority'])
+        if (r[key] !== undefined) filing[key] = r[key]
       const v = {
         id: uid(),
+        seedId: r.id,
         name: r.name,
         kind: r.kind,
         at: r.at,
@@ -530,13 +639,23 @@ export function attachSeed(d, seed) {
         notes: r.notes || [],
       }
       if (existing) {
-        // A reference can acquire an offline preview without resetting a
-        // folder choice, an annotation, a renamed item or an edited version.
-        const old = current(existing)
-        if (v.localId && v.url && old.url === v.url && !old.localId && !old.body && !old.pages.length) {
-          const entry = { ...existing, versions: [{ ...v, id: old.id }, ...existing.versions.slice(1)] }
-          next.library = next.library.map((x) => (x === existing ? entry : x))
-        }
+        const versions = existing.versions.map((old, index) => {
+          const original =
+            old.seedId === r.id ||
+            (!old.seedId &&
+              index === existing.versions.length - 1 &&
+              ((v.localId && v.localId === old.localId) || (v.url && v.url === old.url)))
+          if (!original) return old
+          if (v.localId && v.url && old.url === v.url && !old.localId && !old.body && !old.pages.length)
+            return { ...v, id: old.id }
+          const nextVersion = { ...old, seedId: r.id }
+          if (r.previousSignals && JSON.stringify(old.signals) === JSON.stringify(r.previousSignals))
+            nextVersion.signals = v.signals
+          if (!old.url && v.url && old.localId === v.localId) nextVersion.url = v.url
+          return nextVersion
+        })
+        const entry = { ...filing, ...existing, versions }
+        next.library = next.library.map((x) => (x === existing ? entry : x))
         continue
       }
       next.library.push({
@@ -545,6 +664,7 @@ export function attachSeed(d, seed) {
         pid: p.id,
         kind: r.kind,
         localSeed: r.id,
+        ...filing,
         versions: [v],
       })
     }
@@ -564,11 +684,13 @@ export async function portable(data) {
       }
       const file = await bytesFor(v)
       bytes += file.size
-      if (bytes > 143 * 1048576)
+      if (bytes > 300 * 1048576)
         throw Error('原本を含むとファイルが大きくなりすぎます。原本を外して書き出してください。')
       if (v.size && v.size !== file.size)
         throw Error(v.name + 'のサイズが変わっています。元の資料を確認してください。')
-      const next = { ...v, body: await encode(file), size: file.size }
+      if (v.digest && (await digestFor(file)) !== v.digest)
+        throw Error(v.name + ' の内容が変わっています。元の資料を確認してください。')
+      const next = { ...v, body: await encode(file), size: file.size, importedOriginal: true }
       delete next.localId
       versions.push(next)
     }

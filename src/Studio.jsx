@@ -1,7 +1,7 @@
 import { useState, useEffect, useEffectEvent, useMemo } from 'react'
-import { Btn, Dialog, Field, Link, SearchBox, Switches, useApp, required } from './ui'
+import { Btn, Dialog, Field, Link, useApp, required } from './ui'
 import { uid, dateText, daysLeft, download, safeURL, countdown, replaceBy } from './data'
-import { suggestedWork, takeAction, norm, sourceLabel, milestoneDone } from './intake'
+import { suggestedWork, takeAction, sourceLabel, milestoneDone } from './intake'
 
 import { dossier, upcoming, duration } from './model'
 import { useConnections, Connections, FolderChoice } from './Connections'
@@ -30,8 +30,23 @@ import {
   FolderInput,
 } from 'lucide-react'
 import { FolderImport } from './FolderImport'
+import { FinderNews } from './FinderInbox'
 import { droppedTree } from './folders'
 import './studio.css'
+import {
+  Brief,
+  Chronology,
+  Directory,
+  EditBrief,
+  GroupStrip,
+  ResearchFiles,
+  Upcoming,
+  Reopen,
+  NextTalk,
+  RehearsalLink,
+  rehearsalLabel,
+} from './ResearchView'
+import { groupOf, highlightProjects, keyOf, resolveRef, shelfOf } from './research'
 import { isLocal } from './library'
 
 export const palette = {
@@ -54,14 +69,30 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
   const [startTab, tab] = useState('overview')
   const [catalog, filter] = useState('')
   const [overview, viewAll] = useState('folders')
+  const [section, group] = useState('')
+  const [query, search] = useState('')
+  const [collection, setCollection] = useState('')
   const pid = selected?.id || ''
   const records = d.library || []
+  const shelf =
+    pid &&
+    startTab === 'files' &&
+    collection &&
+    records.some((r) => r.pid === pid && shelfOf(r) === collection)
+      ? collection
+      : ''
   const items = useMemo(() => suggestedWork(d, b.state.actions, b.today), [d, b.state.actions, b.today])
-  const visit = (id = '', which = 'overview', kind = '') => {
+  const visit = (id = '', which = 'overview', kind = '', shelf = '') => {
+    setCollection(shelf)
     tab(which)
     filter(kind)
     if (!id) viewAll(which === 'files' ? 'files' : 'folders')
     jump(id)
+  }
+  const browse = (name = '') => {
+    search('')
+    group(name)
+    visit('')
   }
   const directoryDrop = useEffectEvent(async (e) => {
     if (dialog || document.querySelector('dialog[open]') || !['today', 'projects'].includes(page)) return
@@ -69,7 +100,8 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
       .map((item) => item.webkitGetAsEntry?.())
       .filter(Boolean)
     if (!entries.some((x) => x.isDirectory)) return
-    const dest = e.target?.closest?.('[data-destination]')?.dataset.destination || pid
+    const location = e.target?.closest?.('[data-destination]')?.dataset
+    const dest = location?.destination || pid
     e.preventDefault()
     e.researchHandled = true
     try {
@@ -77,6 +109,7 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
       show({
         type: 'tree',
         pid: dest,
+        collection: location?.collection || (dest === pid ? shelf : ''),
         files,
         problem: files.length ? '' : '対象のファイルがありません。',
       })
@@ -133,19 +166,34 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
     if (!b.local || b.device.loading || !b.personal) return
     const route = location.hash.slice(1)
     if (['folders', 'memo', 'sources'].includes(route)) {
-      if (route === 'folders') visit('')
+      if (route === 'folders') browse()
       if (route === 'memo') capture()
       if (route === 'sources') show({ type: 'connections', pid: '' })
       history.replaceState(null, '', location.pathname + location.search)
       return
     }
     const params = new URLSearchParams(route)
+    const dest = params.get('project')
+    if (dest) {
+      const project = d.projects.find((p) => keyOf(p) === dest)
+      if (!project) return
+      const which = params.get('tab')
+      visit(
+        project.id,
+        ['goals', 'files', 'review', 'log', 'timeline'].includes(which) ? which : 'overview',
+        '',
+        params.get('shelf') || '',
+      )
+      history.replaceState(null, '', location.pathname + location.search)
+      return
+    }
     const id = params.get('material')
     const r = id && records.find((x) => x.localSeed === id)
     if (!r) return
     const p = Number(params.get('page'))
     visit(r.pid, 'files')
-    view(r.id, Number.isSafeInteger(p) && p > 0 ? p : 1)
+    const target = resolveRef(records, { id })
+    view(r.id, Number.isSafeInteger(p) && p > 0 ? p : 1, target?.v.id || '')
     history.replaceState(null, '', location.pathname + location.search)
   })
   useEffect(() => {
@@ -207,16 +255,34 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
     filter,
     overview,
     viewAll,
+    browse,
+    section,
+    group,
+    query,
+    search,
+    collection: shelf,
+    setCollection,
   }
 }
 export function DeskModals({ s }) {
   const { dialog: x, show, visit, after, act, capture, b } = s
   const close = () => show(null)
   if (!x) return null
+  if (x.type === 'brief') {
+    const p = s.d.projects.find((t) => t.id === x.pid)
+    return p ? <EditBrief s={s} p={p} close={close} /> : null
+  }
   if (x.type === 'tree') return <FolderImport s={s} entry={x} close={close} />
   if (x.type === 'connections')
     return <Connections bridge={b} close={close} pid={x.pid} onDrop={() => capture()} />
-  if (x.type === 'capture') return <Capture initial={x} close={close} after={after} />
+  if (x.type === 'capture')
+    return (
+      <Capture
+        initial={{ ...x, collection: x.pid === s.pid ? s.collection : '' }}
+        close={close}
+        after={after}
+      />
+    )
   if (x.type === 'document') return <Viewer entry={x} close={close} jump={visit} />
   if (x.type === 'edit') return <EditSuggestion item={x.item} act={act} close={close} />
   if (x.type === 'milestone') return <MilestoneBox entry={x} close={close} />
@@ -266,8 +332,48 @@ function EditSuggestion({ item, act, close }) {
   )
 }
 export function Extras({ row }) {
+  const { data: d } = useApp()
   return (
     <>
+      <div className="grid2">
+        <Field label="研究分野">
+          <input
+            name="group"
+            list="topic-names"
+            maxLength={72}
+            defaultValue={row.group || ''}
+            placeholder="分野を選択または入力"
+          />
+          <datalist id="topic-names">
+            {[...new Set(d.projects.map((p) => p.group).filter(Boolean))].map((v) => (
+              <option key={v} value={v} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="役割・区分">
+          <input
+            name="role"
+            list="research-roles"
+            maxLength={40}
+            defaultValue={row.role || ''}
+            placeholder="筆頭・共著・開発など"
+          />
+          <datalist id="research-roles">
+            {[
+              ...new Set([
+                '筆頭',
+                '共著',
+                '開発',
+                '実験案',
+                '関連研究',
+                ...d.projects.map((p) => p.role).filter(Boolean),
+              ]),
+            ].map((v) => (
+              <option key={v} value={v} />
+            ))}
+          </datalist>
+        </Field>
+      </div>
       <div className="grid2">
         <Field label="フォルダの色">
           <select name="color" defaultValue={row.color || ''}>
@@ -290,6 +396,15 @@ export function Extras({ row }) {
       >
         <input name="aliases" maxLength={1200} defaultValue={row.aliases?.join('、') || ''} />
       </Field>
+      <details className="strong-keywords">
+        <summary>優先して振り分ける語句</summary>
+        <Field
+          label="この研究に固有の名前や番号"
+          hint="通常のキーワードより優先します。複数の研究が同じ強さで一致した場合は自動で決めません。"
+        >
+          <input name="anchors" maxLength={1300} defaultValue={row.anchors?.join('、') || ''} />
+        </Field>
+      </details>
     </>
   )
 }
@@ -308,7 +423,7 @@ function IntakeActions({ s, add = false }) {
         メモ
       </Btn>
       <div className="upload-group">
-        <Upload pid={s.pid} after={s.after} variant="primary" />
+        <Upload pid={s.pid} collection={s.collection} after={s.after} variant="primary" />
         <Btn
           icon={FolderInput}
           variant="primary icon"
@@ -403,7 +518,7 @@ function Folders({ s, rows, list = false }) {
                 {p.venue || p.phase}
                 {p.pin && <Pin size={13} />}
               </span>
-              <strong>{p.title}</strong>
+              <strong>{p.short || p.title}</strong>
               <span className="folder-stats">
                 {info.length
                   ? info.join('　')
@@ -518,6 +633,7 @@ function Suggestion({ s, item: x, folder }) {
       {expanded && (
         <div className="signal-more">
           {x.evidence && <p>{x.evidence}</p>}
+          {x.kind === 'coach' && <RehearsalLink s={s} p={p} />}
           {x.url && x.record && (
             <button className="link" onClick={() => s.view(x.record)}>
               登録した資料を見る
@@ -690,7 +806,8 @@ function Agenda({ s, pid = '', details = false, budget = 0, setBudget }) {
 function Recent({ s, pid = '', limit = 5 }) {
   const files = sortedRecords(s.records.filter((x) => !pid || x.pid === pid))
   const relevant = files.filter((x) => !['slack', 'mail', 'calendar'].includes(x.kind) || x.pin)
-  const show = relevant.length ? relevant : files
+  const recent = relevant.filter((r) => !r.localSeed || r.versions[0].localId || r.pin)
+  const show = recent.length ? recent : relevant.length ? relevant : files
   return (
     <section className="desk-section">
       <HeadingRow title={pid ? '資料' : '最近の資料'} count={files.length}>
@@ -727,7 +844,13 @@ function Deadlines({ s }) {
       .filter((t) => t.due)
       .map((t) => ({ ...t, slot: 'task' })),
     ...s.items
-      .filter((x) => x.due && x.kind !== 'plan' && x.kind !== 'checkpoint')
+      .filter(
+        (x) =>
+          x.due &&
+          x.kind !== 'plan' &&
+          x.kind !== 'checkpoint' &&
+          !open.some((p) => p.id === x.pid && p.events?.some((e) => e.scheduled && e.date === x.due)),
+      )
       .map((x) => ({ ...x, id: x.key, slot: 'suggestion' })),
   ].sort((a, b) => daysLeft(a.due) - daysLeft(b.due))
   if (!dates.length) return null
@@ -757,7 +880,7 @@ function Deadlines({ s }) {
   )
 }
 export function Home({ s, weekPanel, budget, setBudget }) {
-  const projects = sortedFolders(s.d.projects.filter((p) => p.phase !== '完了'))
+  const projects = highlightProjects(s.d, s.items, s.b.today)
   const first = !s.d.projects.length && !s.items.length
   const dates = new Date(s.b.today + 'T12:00')
   const label = dates.toLocaleDateString('ja-JP', {
@@ -775,6 +898,7 @@ export function Home({ s, weekPanel, budget, setBudget }) {
         </div>
         {first ? <ConnectBtn s={s} /> : <IntakeActions s={s} />}
       </header>
+      <FinderNews s={s} />
       {s.b.device.error && (
         <div className="notice red" role="alert">
           {s.b.device.error}
@@ -789,29 +913,33 @@ export function Home({ s, weekPanel, budget, setBudget }) {
       ) : (
         <>
           <section>
-            <HeadingRow title="研究フォルダ">
+            <HeadingRow title="研究フォルダ" count={s.d.projects.length}>
               <div className="row">
                 <button className="text-skip" onClick={() => s.open('projects')}>
                   <Plus size={15} />
                   新規
                 </button>
-                <button className="text-skip" onClick={() => s.visit('')}>
+                <button className="text-skip" onClick={() => s.browse()}>
                   すべて
                   <ChevronRight size={15} />
                 </button>
               </div>
             </HeadingRow>
             {projects.length ? (
-              <Folders rows={projects.slice(0, 4)} s={s} />
+              <>
+                <Folders rows={projects} s={s} />
+                <GroupStrip s={s} />
+              </>
             ) : (
               <div className="soft-empty">
                 <p>進行中の研究フォルダはありません。</p>
-                <button className="link" onClick={() => s.visit('')}>
+                <button className="link" onClick={() => s.browse()}>
                   すべてのフォルダを見る
                 </button>
               </div>
             )}
           </section>
+          <NextTalk s={s} />
           <div className="desk-columns">
             <div className="desk-stack">
               <Agenda s={s} budget={budget} setBudget={setBudget} />
@@ -827,8 +955,13 @@ export function Home({ s, weekPanel, budget, setBudget }) {
               )}
             </div>
             <aside className="desk-stack" aria-label="資料と期限">
+              <Upcoming s={s} />
               <Deadlines s={s} />
-              <Recent s={s} />
+              {s.d.reading?.some((i) => s.records.some((r) => r.id === i.record)) ? (
+                <Reopen s={s} />
+              ) : (
+                <Recent s={s} limit={3} />
+              )}
               <div className="intake-foot">
                 <p>ファイルはこの画面にドロップ。メモやURLはそのまま貼り付けできます。</p>
                 <ConnectBtn s={s} />
@@ -895,7 +1028,7 @@ function MilestoneBox({ entry, close }) {
   )
 }
 function Goals({ s, p }) {
-  const source = p.goalSource?.id && s.records.find((r) => r.localSeed === p.goalSource.id)
+  const source = p.goalSource?.id && resolveRef(s.records, p.goalSource)
 
   const rows = p.milestones || []
   const n = rows.filter((m) => milestoneDone(s.d, m)).length
@@ -931,13 +1064,18 @@ function Goals({ s, p }) {
             研究の目的を書き留める
           </button>
         )}
-        {source && (
-          <button
-            className="source-page"
-            onClick={() => s.view(source.id, p.goalSource.page, source.versions.at(-1).id)}
-          >
-            {source.name}　p. {p.goalSource.page} を見る <ChevronRight size={14} />
-          </button>
+        {source?.external ? (
+          <Link href={source.external}>{source.r.name}</Link>
+        ) : (
+          source && (
+            <button
+              className="source-page"
+              onClick={() => s.view(source.r.id, source.page, source.v.id)}
+            >
+              {source.r.name}
+              {source.v.pages.length > 1 ? '　p. ' + source.page : ''} を見る <ChevronRight size={14} />
+            </button>
+          )
         )}
       </div>
       {rows.length > 0 && (
@@ -978,25 +1116,29 @@ function RelatedApps({ p }) {
     Array.isArray(p.relatedApps) &&
     p.relatedApps.filter((k) => Object.hasOwn(toolNames, k) && installed.includes(k))
   if (!isLocal() || !tools?.length) return null
+  const links = tools.flatMap((k) => {
+    const listed = (p.destinations || []).filter((x) => x.app === k)
+    const options = listed.length
+      ? listed
+      : [
+          {
+            label: k === 'presentation-coach' && p.coach ? rehearsalLabel(p) : toolNames[k],
+            target: k === 'presentation-coach' ? p.coach : k === 'paper-checker' ? p.checker : '',
+          },
+        ]
+    return options.map(({ target, label }) => {
+      const param = k === 'presentation-coach' ? 'deck' : k === 'paper-checker' ? 'set' : 'topic'
+      return {
+        label,
+        href: '/' + k + '/' + (target ? '#' + param + '=' + encodeURIComponent(target) : ''),
+      }
+    })
+  })
   return (
     <div className="related-tools">
-      {tools.map((k) => (
-        <a
-          key={k}
-          target="_blank"
-          rel="noopener noreferrer"
-          href={
-            '/' +
-            k +
-            '/' +
-            (k === 'paper-checker' && p.checker
-              ? '#set=' + encodeURIComponent(p.checker)
-              : k === 'presentation-coach' && p.coach
-                ? '#deck=' + encodeURIComponent(p.coach)
-                : '')
-          }
-        >
-          {toolNames[k]} <ChevronRight size={14} />
+      {links.map(({ label, href }) => (
+        <a key={href} target="_blank" rel="noopener noreferrer" href={href}>
+          {label} <ChevronRight size={14} />
         </a>
       ))}
     </div>
@@ -1098,6 +1240,14 @@ function Folder({ s, p }) {
   const logs = s.d.notes.filter(filter)
   const tasks = s.d.tasks.filter((x) => filter(x) && !x.done)
   const color = shade(p, s.d.projects.indexOf(p))
+  const hasBrief = !!(
+    p.question ||
+    p.points?.length ||
+    p.followup ||
+    p.summary ||
+    p.events?.length ||
+    p.related?.length
+  )
   return (
     <div className="desk-page folder-view" style={{ '--ink': color[1], '--fold': color[2] }}>
       <div className="between crumbs">
@@ -1105,7 +1255,22 @@ function Folder({ s, p }) {
           <ArrowLeft size={15} />
           研究フォルダ
         </button>
+        {!!p.group && (
+          <button className="crumb-parent" onClick={() => s.browse(groupOf(p))}>
+            <ChevronRight size={14} />
+            {p.group}
+          </button>
+        )}
         <div className="row">
+          {s.b.finder.available && p.localId && s.b.finder.projects.includes(p.localId) && (
+            <Btn
+              variant="small ghost"
+              icon={FolderOpen}
+              onClick={() => s.b.finder.reveal(p.localId, s.collection)}
+            >
+              Finderで開く
+            </Btn>
+          )}
           <Btn
             variant="small ghost"
             icon={p.pin ? PinOff : Pin}
@@ -1123,7 +1288,9 @@ function Folder({ s, p }) {
           <FolderOpen size={33} strokeWidth={1.55} />
           <div>
             <h1>{p.title}</h1>
-            <small>{[p.venue, p.phase, p.due && dateText(p.due)].filter(Boolean).join('　')}</small>
+            <small>
+              {[p.role, p.venue, p.phase, p.due && dateText(p.due)].filter(Boolean).join('　')}
+            </small>
           </div>
         </div>
         <IntakeActions s={s} />
@@ -1134,19 +1301,45 @@ function Folder({ s, p }) {
         set={(k) => {
           s.tab(k)
           s.filter('')
+          s.setCollection('')
         }}
         items={[
           ['overview', '概要'],
-          ['goals', '目標と作業', tasks.length],
+          ['goals', '目標と作業', tasks.length + s.items.filter((x) => x.pid === p.id).length],
           ['files', '資料', docs.length],
+          ...(p.events?.length ? [['timeline', '経過・予定', p.events.length]] : []),
           ['review', '査読', reviews.length],
           ['log', '履歴', logs.length],
         ]}
       />
-      {tab === 'overview' && (
+      {tab === 'overview' && hasBrief && (
+        <Brief
+          s={s}
+          p={p}
+          paint={shade}
+          tools={<RelatedApps p={p} />}
+          agenda={
+            tasks.length > 0 || s.items.some((x) => x.pid === p.id) ? <Agenda s={s} pid={p.id} /> : null
+          }
+          extra={
+            <details className="brief-more">
+              <summary>
+                フォルダの情報・書き出し
+                <ChevronDown size={15} />
+              </summary>
+              <Details s={s} p={p} />
+            </details>
+          }
+        />
+      )}
+      {tab === 'timeline' && <Chronology s={s} p={p} />}
+      {tab === 'overview' && !hasBrief && (
         <div className="desk-columns">
           <div className="desk-stack">
             <Goals s={s} p={p} />
+            <Btn variant="ghost" icon={NotebookPen} onClick={() => s.show({ type: 'brief', pid: p.id })}>
+              研究ノートを書く
+            </Btn>
             <Agenda s={s} pid={p.id} />
             {logs.length > 0 && (
               <section>
@@ -1175,15 +1368,7 @@ function Folder({ s, p }) {
           <Details s={s} p={p} />
         </div>
       )}
-      {tab === 'files' && (
-        <MaterialShelf
-          key={s.catalog}
-          records={docs}
-          initial={s.catalog}
-          view={s.view}
-          onAdd={() => s.capture('link')}
-        />
-      )}
+      {tab === 'files' && <ResearchFiles s={s} p={p} docs={docs} />}
       {tab === 'review' && (
         <section>
           <HeadingRow title="査読対応">
@@ -1216,18 +1401,10 @@ function Folder({ s, p }) {
   )
 }
 export function Projects({ s }) {
-  const [q, type] = useState('')
-  const [layout, layoutSet] = useState('grid')
   const projects = s.d.projects
   const done = projects.filter((x) => x.phase === '完了')
   const active = projects.filter((x) => x.phase !== '完了')
-  const search = norm(q)
-  const rows = sortedFolders(
-    (s.overview === 'closed' ? done : active).filter(
-      (p) =>
-        !search || norm([p.title, p.goal, p.venue, ...(p.aliases || [])].join(' ')).includes(search),
-    ),
-  )
+  const rows = sortedFolders(s.overview === 'closed' ? done : active)
   if (s.selected) return <Folder key={s.pid} s={s} p={s.selected} />
   return (
     <div className="desk-page">
@@ -1243,12 +1420,13 @@ export function Projects({ s }) {
             value={s.overview}
             label="研究の表示"
             set={(x) => {
-              type('')
+              s.search('')
+              s.group('')
               s.filter('')
               s.viewAll(x)
             }}
             items={[
-              ['folders', '進行中', active.length],
+              ['folders', 'フォルダ', active.length],
               ['files', 'すべての資料', s.records.length],
               ['closed', '完了', done.length],
             ]}
@@ -1261,38 +1439,12 @@ export function Projects({ s }) {
               onAdd={() => s.capture('link')}
             />
           ) : (
-            <>
-              <div className="between folder-options">
-                <SearchBox value={q} set={type} placeholder="研究名・目的・投稿先を検索" />
-                <Switches
-                  items={[
-                    ['grid', 'フォルダ'],
-                    ['list', 'リスト'],
-                  ]}
-                  value={layout}
-                  set={layoutSet}
-                  label="フォルダ表示の切替"
-                />
-              </div>
-              {rows.length ? (
-                <Folders s={s} rows={rows} list={layout === 'list'} />
-              ) : (
-                <div className="soft-empty">
-                  {q ? (
-                    <>
-                      <p>一致するフォルダがありません。</p>
-                      <Btn onClick={() => type('')}>検索を解除</Btn>
-                    </>
-                  ) : (
-                    <p>
-                      {s.overview === 'closed'
-                        ? '完了した研究はありません。'
-                        : '進行中の研究はありません。'}
-                    </p>
-                  )}
-                </div>
-              )}
-            </>
+            <Directory
+              s={s}
+              rows={rows}
+              paint={shade}
+              grid={(members) => <Folders s={s} rows={members} />}
+            />
           )}
           <div className="between">
             <small>資料やメモは開いているフォルダに登録されます。</small>

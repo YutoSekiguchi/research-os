@@ -35,6 +35,49 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         item.target=self
         return item
     }
+    private func addResearchMenu(to menu:NSMenu,root:URL) {
+        let parent=root.deletingLastPathComponent()
+        let library=parent.appendingPathComponent("研究フォルダ",isDirectory:true)
+        let file=parent.appendingPathComponent(".research-os-personal/catalog.json")
+        let backup=library.appendingPathComponent("00 研究一覧.html")
+        if manager.fileExists(atPath:library.path),library.resolvingSymlinksInPath().path==library.standardizedFileURL.path {
+            let open=menuItem("Finderで研究フォルダを開く",#selector(openLocal(_:)),"f")
+            open.representedObject=library
+            menu.addItem(open)
+            if manager.fileExists(atPath:backup.path) {
+                let search=menuItem("保存した資料を検索",#selector(openLocal(_:)))
+                search.representedObject=backup
+                menu.addItem(search)
+            }
+        }
+        guard file.resolvingSymlinksInPath().path==file.standardizedFileURL.path,
+              let info=try? file.resourceValues(forKeys:[.fileSizeKey]),let size=info.fileSize,size<12_000_000,
+              let data=try? Data(contentsOf:file),
+              let index=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let folders=index["folders"] as? [[String:Any]],!folders.isEmpty else {return}
+        let all=NSMenuItem(title:"テーマから開く",action:nil,keyEquivalent:"")
+        let topics=NSMenu()
+        var children:[String:NSMenu]=[:]
+        for folder in folders.prefix(200) {
+            guard let id=folder["id"] as? String,let title=folder["title"] as? String,
+                  !title.isEmpty,id.range(of:"^[a-zA-Z0-9_-]{1,100}$",options:.regularExpression) != nil else {continue}
+            let group=(folder["group"] as? String) ?? "未分類"
+            if children[group]==nil {
+                let item=NSMenuItem(title:group,action:nil,keyEquivalent:"")
+                let child=NSMenu()
+                children[group]=child
+                item.submenu=child
+                topics.addItem(item)
+            }
+            let item=menuItem(String(title.prefix(52)),#selector(openTopic(_:)))
+            item.representedObject=id
+            children[group]?.addItem(item)
+        }
+        if topics.numberOfItems>0 {
+            all.submenu=topics
+            menu.addItem(all)
+        }
+    }
     private func makeMenu() {
         let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         status.button?.image=NSImage(systemSymbolName:"folder",accessibilityDescription:"Research OS")
@@ -46,6 +89,7 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         menu.addItem(menuItem("メモを残す",#selector(openNote),"n"))
         menu.addItem(menuItem("研究フォルダを開く",#selector(openLibrary)))
         if let root=project {
+            addResearchMenu(to:menu,root:root)
             let apps=[
                 ("paper-radar","Paper Radar"),("pp-checker-replay","PP-Checker Replay"),
                 ("presentation-coach","Presentation Coach"),("paper-checker","Paper Checker"),
@@ -142,6 +186,14 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
     private func show(_ route:String){
         guard ready,!stopped,let url=URL(string:route,relativeTo:base) else {return}
         NSWorkspace.shared.open(url.absoluteURL)
+    }
+    @objc func openLocal(_ item:NSMenuItem){
+        if let url=item.representedObject as? URL,url.isFileURL,url.resolvingSymlinksInPath().path==url.standardizedFileURL.path {
+            NSWorkspace.shared.open(url)
+        }
+    }
+    @objc func openTopic(_ item:NSMenuItem){
+        if let id=item.representedObject as? String { show("/#project="+id) }
     }
     @objc func openDesk(){show("/")}
     @objc func openNote(){show("/#memo")}

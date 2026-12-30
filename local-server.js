@@ -1,5 +1,6 @@
 // Personal edition. Bind to loopback only. No browsing of paths, uploads or data writes.
 import { createServer } from 'node:http'
+import { finderInfo, finderFolder, listArrivals, getArrival } from './mac/finder.js'
 import { readFileSync, realpathSync, statSync, existsSync, createReadStream } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -166,6 +167,7 @@ export function server({
   port = 5361,
   root = process.env.RESEARCH_OS_HOME || path.resolve(base, '../.research-os-personal'),
   sync = refresh,
+  reveal = (folder) => run('/usr/bin/open', [folder], { timeout: 8000 }),
 } = {}) {
   const installed = installedApps()
   root = path.resolve(root)
@@ -217,9 +219,27 @@ export function server({
         if (route === '/private/catalog' && req.method === 'GET')
           return json(res, 200, {
             ...loadCatalog(root),
+            finder: await finderInfo(root),
             slack: !!process.env.SLACK_USER_TOKEN,
             mac: process.platform === 'darwin',
           })
+        if (route === '/private/arrivals' && req.method === 'GET')
+          return json(res, 200, await listArrivals(root))
+        if (/^\/private\/arrival\/[a-f0-9]{64}$/.test(route) && req.method === 'GET') {
+          const file = await getArrival(root, route.split('/').pop())
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment',
+            'Content-Length': file.length,
+          })
+          return res.end(file)
+        }
+        if (route === '/private/reveal' && req.method === 'POST') {
+          const { project, collection } = await bodyOf(req)
+          const folder = await finderFolder(root, project, collection)
+          await reveal(folder)
+          return json(res, 200, { ok: true })
+        }
         if (route === '/private/refresh' && req.method === 'POST') {
           const { kind } = await bodyOf(req)
           if (!['slack', 'calendar', 'mail', 'github'].includes(kind))

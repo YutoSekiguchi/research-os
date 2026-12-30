@@ -154,6 +154,13 @@ test('Mac catalog requires a same-origin session. Requests cannot choose arbitra
   assert.equal((await request(catalog, { ...headers, 'sec-fetch-site': 'cross-site' })).status, 403)
   assert.equal((await request('/', { host: 'example.org' })).status, 403)
   assert.deepEqual(JSON.parse((await request(catalog, headers)).data).folders, [])
+  assert.equal((await request('/private/arrivals')).status, 403)
+  assert.equal((await request('/private/arrivals', headers)).status, 404)
+  assert.equal(
+    (await request('/private/reveal', headers, { project: 'none', collection: '' })).status,
+    404,
+  )
+  assert.equal((await request('/private/arrival/not-a-token', headers)).status, 404)
   assert.equal((await request('/private/files/absent.pdf', headers)).status, 404)
   assert.equal((await request('/private/apps/unknown', headers)).status, 404)
   assert.equal((await request('/private/refresh', headers, { kind: 'other' })).status, 400)

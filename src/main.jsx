@@ -36,6 +36,7 @@ import {
 } from './data'
 import './app.css'
 import { Home, Projects, Extras, DeskModals, useDesk, shade } from './Studio'
+import { materialText, overviewText, highlightProjects } from './research'
 import { matchOrCreate } from './intake'
 import { current, fileKinds, portable } from './library'
 import { pageFor } from './Materials'
@@ -499,6 +500,15 @@ function App() {
     if (k === 'projects') {
       delete obj.pid
       if (row.goal && row.goal !== obj.goal) delete obj.goalSource
+      if (row.title !== obj.title) delete obj.short
+      obj.group = (fields.group || '').trim()
+      obj.role = (fields.role || '').trim()
+      obj.anchors = (fields.anchors || '')
+        .split(/[,、，\n]/)
+        .map((x) => x.trim())
+        .filter(Boolean)
+      if (row.anchors && JSON.stringify(row.anchors) !== JSON.stringify(obj.anchors))
+        obj.briefEdited = true
       obj.pin = fd.has('pin')
       obj.aliases = (fields.aliases || '')
         .split(/[,、，\n]/)
@@ -915,7 +925,12 @@ function App() {
     ...desk.records.map((r) => ({
       label: r.name,
       type: fileKinds[r.kind],
-      text: [project(r.pid)?.title, ...current(r).pages, ...(current(r).notes || [])].join(' '),
+      text: [
+        project(r.pid)?.title,
+        materialText(r),
+        ...current(r).pages,
+        ...(current(r).notes || []),
+      ].join(' '),
       action: () => desk.view(r.id, pageFor(r, q) || 1),
     })),
     ...desk.items.map((item) => ({
@@ -927,7 +942,7 @@ function App() {
     ...d.projects.map((p) => ({
       label: p.title,
       type: '研究',
-      text: p.venue + ' ' + p.goal,
+      text: overviewText(p),
       action: () => desk.visit(p.id),
     })),
     ...d.tasks.map((t) => ({
@@ -953,8 +968,8 @@ function App() {
       <Shortcuts
         title="研究フォルダ"
         icon={Folder}
-        items={active.map((p) => ({
-          label: p.title,
+        items={highlightProjects(d, desk.items, desk.b.today, active.length).map((p) => ({
+          label: p.short || p.title,
           action: () => desk.visit(p.id),
           selected: p.id === detail,
           color: markers.get(p.id),

@@ -25,6 +25,7 @@ import {
   formatBytes,
   librarySize,
 } from './library.js'
+import { materialText, shelfOf } from './research'
 import { SendMaterial } from './SendMaterial'
 import { importFiles } from './folders'
 import { FolderChoice } from './Connections'
@@ -106,7 +107,8 @@ export function MaterialList({ records, view, showFolder = false, compact = fals
           page = pageFor(r, q)
         const project = showFolder && d.projects.find((p) => p.id === r.pid)
         const detail = [
-          fileKinds[r.kind],
+          r.tag || fileKinds[r.kind],
+          !compact && r.collection,
           v.ext && v.ext.toUpperCase(),
           page
             ? 'p. ' + page
@@ -126,6 +128,7 @@ export function MaterialList({ records, view, showFolder = false, compact = fals
                 </strong>
                 <small>{detail.join('　')}</small>
                 {project && <small>{project.title}</small>}
+                {!compact && r.caption && <span className="record-caption">{r.caption}</span>}
               </span>
             </button>
             {v.url ? (
@@ -168,9 +171,9 @@ export function MaterialShelf({ records, view, showFolder = false, initial = '',
           if (kind && kind !== r.kind) return false
           if (!q.trim()) return true
           return (
-            norm([r.name, fileKinds[r.kind], current(r).name, current(r).url].join(' ')).includes(
-              norm(q),
-            ) || pageFor(r, q)
+            norm(
+              [materialText(r), fileKinds[r.kind], current(r).name, current(r).url].join(' '),
+            ).includes(norm(q)) || pageFor(r, q)
           )
         }),
         order,
@@ -240,14 +243,21 @@ export function MaterialShelf({ records, view, showFolder = false, initial = '',
         </div>
       )}
       <small>
-        このブラウザのファイル使用量　{formatBytes(librarySize(d)) || '0 MB'} / 96 MB
-        {records.some((r) => current(r).localId) ? '　Mac内の原本は含みません。' : ''}
+        追加したファイル　{formatBytes(librarySize(d, false)) || '0 MB'} / 96 MB
+        {librarySize(d) > librarySize(d, false)
+          ? '　復元した原本 ' +
+            formatBytes(librarySize(d) - librarySize(d, false)) +
+            ' は別に保存しています。'
+          : records.some((r) => current(r).localId)
+            ? '　Mac内の原本は含みません。'
+            : ''}
       </small>
     </div>
   )
 }
 export function Upload({
   pid = '',
+  collection = '',
   recordId = '',
   after,
   children,
@@ -266,7 +276,7 @@ export function Upload({
         icon={icon}
         variant={variant}
         dropOnly={dropOnly}
-        onFile={async (files, destination) => {
+        onFile={async (files, destination, shelf) => {
           const versions = [],
             fs = Array.isArray(files) ? files : [files]
           if (fs.length > 48) throw Error('48ファイルずつ分けてください。')
@@ -289,7 +299,11 @@ export function Upload({
               const target = destination || pid
               if (target && !prev.projects.some((p) => p.id === target))
                 throw Error('追加先が削除されました。フォルダを選び直してください。')
-              return importFiles(prev, versions, { pid: target, recordId })
+              return importFiles(prev, versions, {
+                pid: target,
+                recordId,
+                collection: shelf || (pid === target ? collection : ''),
+              })
             })
             if (!result) return
             const { data, added, updated, duplicates } = result
@@ -325,6 +339,7 @@ export function Capture({ initial, close, after }) {
   const initialText = initial.text || ''
   const [text, type] = useState(initialText)
   const [selected, pick] = useState(initial.pid || '')
+  const [shelf, fileUnder] = useState(initial.collection || '')
   const [kind, choose] = useState(initial.kind || 'slip')
   const [title, name] = useState('')
   const [url, link] = useState(initial.url || '')
@@ -371,6 +386,7 @@ export function Capture({ initial, close, after }) {
           return addVersions(latest, [v], {
             pid: manual ? '' : target,
             folder: manual ? required(folder) : '',
+            collection: shelf,
           })
         })
         close()
@@ -447,7 +463,13 @@ export function Capture({ initial, close, after }) {
         </>
       )}
       <Field label="保存先">
-        <select value={selected} onChange={(e) => pick(e.target.value)}>
+        <select
+          value={selected}
+          onChange={(e) => {
+            pick(e.target.value)
+            fileUnder('')
+          }}
+        >
           <option value="">自動　{guess && !selected ? guess.title : '未整理'}</option>
           <option value="@new">＋ 新しいフォルダ</option>
           {d.projects
@@ -459,6 +481,22 @@ export function Capture({ initial, close, after }) {
             ))}
         </select>
       </Field>
+      {target && !manual && (
+        <Field label="資料フォルダ">
+          <input
+            value={shelf}
+            onChange={(e) => fileUnder(e.target.value)}
+            maxLength={80}
+            list="save-shelves"
+            placeholder="種類に合わせて振り分ける"
+          />
+          <datalist id="save-shelves">
+            {[...new Set((d.library || []).filter((r) => r.pid === target).map(shelfOf))].map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
+        </Field>
+      )}
       {manual && (
         <Field label="フォルダ名">
           <input
@@ -702,6 +740,20 @@ export function Viewer({ entry, close, jump }) {
   const pdf = v.ext === 'pdf',
     picture = /^(?:png|jpg|jpeg|webp)$/.test(v.ext)
   const notes = d.notes.filter((x) => x.record === r.id && (!x.version || x.version === v.id))
+  function markRead() {
+    if (!v.pages?.length || !(raw || v.pages.length > 1)) return
+    set((prev) => {
+      const items = prev.reading || []
+      if (items[0]?.record === r.id && items[0]?.version === v.id && items[0]?.page === page) return prev
+      return {
+        ...prev,
+        reading: [
+          { record: r.id, version: v.id, page },
+          ...items.filter((x) => x.record !== r.id),
+        ].slice(0, 8),
+      }
+    }, false)
+  }
   function safeExit() {
     if (large) {
       expand(false)
@@ -709,6 +761,7 @@ export function Viewer({ entry, close, jump }) {
       return
     }
     if ((note.trim() || timer) && !confirm('入力途中のメモや練習記録を破棄して閉じますか？')) return
+    markRead()
     close()
   }
   function update(changes) {
@@ -770,6 +823,7 @@ export function Viewer({ entry, close, jump }) {
                     onClick={() => {
                       if (timer || note.trim())
                         return report('メモや発表練習を記録してから移動できます。')
+                      markRead()
                       close()
                       jump(r.pid)
                     }}
@@ -810,7 +864,12 @@ export function Viewer({ entry, close, jump }) {
                       try {
                         report('')
                         sending(true)
-                        download(v.name, await bytesFor(v))
+                        download(
+                          v.ext && !v.name.toLowerCase().endsWith('.' + v.ext)
+                            ? v.name + '.' + v.ext
+                            : v.name,
+                          await bytesFor(v),
+                        )
                       } catch (e) {
                         report(e.message)
                       } finally {
@@ -834,6 +893,32 @@ export function Viewer({ entry, close, jump }) {
             <p className="notice red" role="alert">
               {error}
             </p>
+          )}
+          {!large && (r.caption || r.citation || r.report) && (
+            <div className="record-info">
+              {r.caption && <span>{r.caption}</span>}
+              {r.citation && (
+                <details>
+                  <summary>書誌情報を表示</summary>
+                  <p>{r.citation}</p>
+                  <button
+                    className="link"
+                    onClick={async (e) => {
+                      const a = e.currentTarget
+                      try {
+                        await navigator.clipboard.writeText(r.citation)
+                        a.textContent = 'コピーしました'
+                      } catch {
+                        report('書誌情報を選択してコピーしてください。')
+                      }
+                    }}
+                  >
+                    書誌情報をコピー
+                  </button>
+                </details>
+              )}
+              {r.report && <Link href={r.report}>発表報告</Link>}
+            </div>
           )}
           {!large && r.versions.length > 1 && (
             <div className="edition">
@@ -1127,6 +1212,8 @@ function EditMaterial({ r, close, exit }) {
           name,
           kind,
           pid: dest,
+          collection: fd.get('collection').trim(),
+          caption: fd.get('caption').trim(),
           versions: changed ? [doc, ...r.versions] : [doc, ...r.versions.slice(1)],
         }
         set({
@@ -1167,6 +1254,20 @@ function EditMaterial({ r, close, exit }) {
           <input name="folder" required maxLength={180} />
         </Field>
       )}
+      <Field
+        label="資料のサブフォルダ"
+        hint="既存の名前を選ぶか、新しい名前を入力できます。空欄にすると種類で分類します。"
+      >
+        <input name="collection" list="shelf-names" maxLength={80} defaultValue={r.collection || ''} />
+        <datalist id="shelf-names">
+          {[...new Set((d.library || []).filter((x) => x.pid === pid).map(shelfOf))].map((n) => (
+            <option key={n} value={n} />
+          ))}
+        </datalist>
+      </Field>
+      <Field label="資料の説明">
+        <textarea rows={2} name="caption" defaultValue={r.caption || ''} maxLength={1200} />
+      </Field>
       <Field label="種類">
         <select name="kind" defaultValue={r.kind}>
           {Object.entries(fileKinds).map(([k, label]) => (

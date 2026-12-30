@@ -364,12 +364,12 @@ export function FileBtn({
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
   useEditing(busy, 'ファイルを読み込んでいます。')
-  const receive = async (fs, destination) => {
+  const receive = async (fs, destination, collection) => {
     if (!fs.length || busy || disabled) return
     setBusy(true)
     setIssue('')
     try {
-      await onFile(multiple ? fs : fs[0], destination)
+      await onFile(multiple ? fs : fs[0], destination, collection)
     } catch (err) {
       setIssue(formatError(err))
     } finally {
@@ -851,7 +851,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
   }, [theme])
   // An insert is computed against the latest committed copy. The original
   // draft stays open on error. Edits and deletes still use the revision guard.
-  async function insert(make) {
+  async function insert(make, undo = true) {
     await serial.current
     const active = current.current
     if (!active || active.session !== store?.session || locked)
@@ -890,10 +890,10 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
       setLastUndo(null)
       peerSet('')
     }
-    set(result.data)
+    set(result.data, undo)
     return result
   }
-  function set(next, undo = true) {
+  function set(next, undo = true, committed) {
     const prev = current.current
     if (!prev || store?.session !== prev.session) return
     const data = typeof next === 'function' ? next(prev.data) : next
@@ -918,12 +918,13 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
         const val = await pack(data, current.current.secret)
         await writeSlot(prev.slot, val, old.current)
         old.current = val.id
+        committed?.()
       })
       .catch((err) => {
         dead.current = true
         setFatal(
-          err.message +
-            (err.message?.includes('バックアップ')
+          (err?.message || '変更を保存できませんでした。') +
+            (err?.message?.includes('バックアップ')
               ? ''
               : ' 「データ管理」から現在の内容を書き出してください。'),
         )
@@ -1510,7 +1511,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
                 if (/\.vault$/i.test(file.name)) {
                   setProtectedInput(file)
                   setModal('unseal')
-                } else restoreRaw(await textOf(file, 200))
+                } else restoreRaw(await textOf(file, 432))
               }}
             >
               復元する
@@ -1593,9 +1594,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
           title="暗号化したバックアップを開く"
           close={backToData}
           save="内容を確認"
-          submit={async (fd) =>
-            restoreRaw(JSON.stringify(await openProtected(protectedInput, fd.get('pass'))))
-          }
+          submit={async (fd) => restoreRaw(await openProtected(protectedInput, fd.get('pass')))}
         >
           <p>{protectedInput.name}</p>
           <input
@@ -1621,7 +1620,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
           submit={() => {
             if (!allowLoss()) return
             drafts.current.clear()
-            set(structuredClone(modal === 'restore' ? importing : store.slot === 'demo' ? demo : empty))
+            set(modal === 'restore' ? importing : structuredClone(store.slot === 'demo' ? demo : empty))
             setGeneration((x) => x + 1)
             setImporting(null)
             setModal('')

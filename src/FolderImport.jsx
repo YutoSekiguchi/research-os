@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef } from 'react'
 import { Dialog, Btn, Field, useApp, useEditing } from './ui'
-import { processFile, formatBytes, librarySize } from './library'
+import { processFile, formatBytes, availableBytes } from './library'
 import { folderPlan, resolveTarget, groupImport } from './folders'
 import { FolderInput, FolderOpen, Check } from 'lucide-react'
 
@@ -33,6 +33,7 @@ export function FolderImport({ s, entry, close }) {
   const [err, report] = useState(entry.problem || '')
   const input = useRef()
   const pid = entry.pid || s.pid
+  const [shelf, fileUnder] = useState(entry.collection || (pid === s.pid ? s.collection : ''))
   const active = d.projects.find((x) => x.id === pid)
   const list = plan.rows.filter((x) => chosen.has(x.path))
   const names = new Map()
@@ -42,7 +43,7 @@ export function FolderImport({ s, entry, close }) {
     names.set(label, (names.get(label) || 0) + 1)
   }
   const total = list.reduce((n, x) => n + x.file.size, 0)
-  const available = Math.max(0, 96 * 1048576 - librarySize(d))
+  const available = availableBytes(d)
   const show = plan.rows.filter((x) => x.path.toLowerCase().includes(q.toLowerCase().trim()))
   const warning =
     list.length > 80
@@ -85,7 +86,13 @@ export function FolderImport({ s, entry, close }) {
               )
             }
             version.path = row.path
-            items.push({ version, target: resolveTarget(d.projects, row, mode, pid) })
+            items.push({
+              version,
+              target: {
+                ...resolveTarget(d.projects, row, mode, pid),
+                collection: mode === 'current' ? shelf : '',
+              },
+            })
           }
           const result = await insert((prev) => {
             if (
@@ -97,7 +104,7 @@ export function FolderImport({ s, entry, close }) {
           close()
           if (!result) return
           if (result.folders.length > 1) s.visit('')
-          else if (result.pid) s.visit(result.pid, 'files')
+          else if (result.pid) s.visit(result.pid, 'files', '', mode === 'current' ? shelf.trim() : '')
           notify(
             [
               result.folders.length + 'フォルダ',
@@ -170,6 +177,16 @@ export function FolderImport({ s, entry, close }) {
                 <option value="auto">資料名と本文で自動判定</option>
               </select>
             </Field>
+            {mode === 'current' && active && (
+              <Field label="資料フォルダ">
+                <input
+                  value={shelf}
+                  maxLength={80}
+                  onChange={(e) => fileUnder(e.target.value)}
+                  placeholder="種類に合わせて振り分ける"
+                />
+              </Field>
+            )}
             <div className="folder-summary">
               {Array.from(names)
                 .slice(0, 10)

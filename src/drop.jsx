@@ -71,12 +71,14 @@ export default function FileLanding({ DialogBox, Action }) {
       reset()
       if (e.researchHandled) return
       const list = [...e.dataTransfer.files]
-      const target = e.target?.closest?.('[data-destination]')?.dataset.destination
+      const dest = e.target?.closest?.('[data-destination]')?.dataset
+      const target = dest?.destination,
+        collection = dest?.collection
       if (!list.length) return
       const targets = available()
       const choices = targets.filter((t) => permits(t, list))
-      if (choices.length === 1) receivers.get(choices[0])(list, target)
-      else setOffer({ files: list, choices, targets })
+      if (choices.length === 1) receivers.get(choices[0])(list, target, collection)
+      else setOffer({ files: list, choices, targets, target, collection })
     }
     const eventMap = {
       dragover: enter,
@@ -110,7 +112,8 @@ export default function FileLanding({ DialogBox, Action }) {
               icon={FileUp}
               onClick={() => {
                 setOffer(null)
-                if (node.isConnected && !node.disabled) receivers.get(node)?.(files)
+                if (node.isConnected && !node.disabled)
+                  receivers.get(node)?.(files, offer.target, offer.collection)
               }}
             >
               {node.dataset.receive}

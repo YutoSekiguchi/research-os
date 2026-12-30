@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useFinderInbox, FinderOptions } from './FinderInbox'
 import { Dialog, Btn, Field, useApp } from './ui'
 import { localDay, uid } from './data'
 import { validate } from './model'
@@ -31,6 +32,7 @@ export function useConnections() {
   const local = isLocal()
   const [device, deviceSet] = useState({ loading: local && personal })
   const [state, show] = useState({ list: [], actions: [] })
+  const finder = useFinderInbox(device, personal && local)
   const [today, date] = useState(localDay)
   const attempt = useRef(0)
   const last = useRef(0)
@@ -41,21 +43,32 @@ export function useConnections() {
       const seed = await mac('catalog')
       if (!alive()) return
       const names = seed.folders.map((x) => x.title)
-      const info = { mac: seed.mac, slack: seed.slack, count: names.length, version: seed.version }
+      const info = {
+        mac: seed.mac,
+        finder: seed.finder,
+        slack: seed.slack,
+        count: names.length,
+        version: seed.version,
+      }
       const memory = 'research-os:loaded-catalog'
       let seen = false
       try {
         seen = localStorage.getItem(memory) === seed.version
       } catch {}
       if (seed.version && names.length && (force || (!seen && d.localImport !== seed.version))) {
-        set((prev) => {
-          const merged = attachSeed(force ? { ...prev, localImport: '' } : prev, seed)
-          if (!validate(merged)) throw Error()
-          return merged
-        }, force)
-        try {
-          localStorage.setItem(memory, seed.version)
-        } catch {}
+        set(
+          (prev) => {
+            const merged = attachSeed(force ? { ...prev, localImport: '' } : prev, seed)
+            if (!validate(merged)) throw Error()
+            return merged
+          },
+          force,
+          () => {
+            try {
+              localStorage.setItem(memory, seed.version)
+            } catch {}
+          },
+        )
         if (force) notify('このMacの資料を照合しました')
       }
       deviceSet(info)
@@ -147,6 +160,7 @@ export function useConnections() {
     local,
     device,
     state,
+    finder,
     today,
     change,
     refresh,
@@ -221,6 +235,7 @@ export function Connections({ bridge: b, close, pid = '', onDrop }) {
           <p>
             選んだ場所を、起動時と5分以上たってから画面に戻ったときに読み直します。元の資料や相手のメッセージは変更しません。
           </p>
+          <FinderOptions finder={b.finder} />
           {state.list.length > 0 && (
             <div className="bridge-log">
               <div className="between">

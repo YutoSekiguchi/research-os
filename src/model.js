@@ -1,4 +1,5 @@
 import { localDay, daysLeft, uid } from './data.js'
+import { chapterMarkdown, shelfOf } from './research.js'
 import { validLibrary } from './library.js'
 export const phases = [
   '着想',
@@ -9,6 +10,11 @@ export const phases = [
   '執筆',
   '査読対応',
   '発表準備',
+  '校正',
+  '運用',
+  '発表済み',
+  '掲載済み',
+  '関連資料',
   '完了',
 ]
 export const empty = { projects: [], tasks: [], reviews: [], notes: [] }
@@ -200,6 +206,7 @@ export function dossier(data, project) {
     '# ' + project.title,
     project.phase + ' ・ ' + (project.venue || '投稿先未定') + ' ・ ' + (project.due || '締切未定'),
     project.goal,
+    chapterMarkdown(data, project),
     '## 作業',
     ...data.tasks
       .filter(belongs)
@@ -225,7 +232,16 @@ export function dossier(data, project) {
     '## 資料',
     ...(data.library || [])
       .filter(belongs)
-      .map((x) => '- ' + x.name + '　' + (x.versions[0].url || '第' + x.versions.length + '版')),
+      .map(
+        (x) =>
+          '- ［' +
+          shelfOf(x) +
+          '］' +
+          x.name +
+          (x.caption ? '　' + x.caption : '') +
+          '　' +
+          (x.versions[0].url || '第' + x.versions.length + '版'),
+      ),
     ...project.links.map((l) => '- ' + l.label + ' ' + l.url),
   ].join('\n\n')
 }

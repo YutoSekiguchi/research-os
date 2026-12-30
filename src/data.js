@@ -80,10 +80,17 @@ export function checkObject(data, empty) {
   )
 }
 export function parseRecord(raw, app, empty, validate) {
-  const obj = JSON.parse(raw, (key, val) => {
-    if (['constructor', 'prototype', '__proto__'].includes(key)) throw Error('不正なキーを含みます')
-    return val
-  })
+  // Decrypted records have already been parsed. Re-encoding them would
+  // duplicate potentially hundreds of megabytes of document content.
+  const obj = typeof raw === 'string' ? JSON.parse(raw) : raw
+  const inspect = (entry) => {
+    if (!entry || typeof entry !== 'object') return
+    for (const key of Object.keys(entry)) {
+      if (['constructor', 'prototype', '__proto__'].includes(key)) throw Error('不正なキーを含みます')
+      inspect(entry[key])
+    }
+  }
+  inspect(obj)
   if (obj?.app !== app || obj?.version !== 1 || !checkObject(obj.data, empty) || !validate(obj.data))
     throw Error('このアプリの形式のバックアップではありません。')
   return obj.data
