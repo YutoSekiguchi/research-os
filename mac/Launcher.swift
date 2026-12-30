@@ -86,6 +86,13 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         status.button?.toolTip="Research OS"
         let menu=NSMenu()
         menu.addItem(menuItem("今日の研究を開く",#selector(openDesk),"o"))
+        if let root=project {
+            let settings=root.deletingLastPathComponent().appendingPathComponent(".research-os-personal/connections.json")
+            if manager.fileExists(atPath:settings.path),settings.resolvingSymlinksInPath().path==settings.standardizedFileURL.path {
+                menu.addItem(menuItem("研究の更新",#selector(openChanges),"u"))
+                menu.addItem(menuItem("共著の予定・資料",#selector(openCollaborations),"k"))
+            }
+        }
         menu.addItem(menuItem("メモを残す",#selector(openNote),"n"))
         menu.addItem(menuItem("研究フォルダを開く",#selector(openLibrary)))
         if let root=project {
@@ -196,6 +203,8 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         if let id=item.representedObject as? String { show("/#project="+id) }
     }
     @objc func openDesk(){show("/")}
+    @objc func openChanges(){show("/#updates")}
+    @objc func openCollaborations(){show("/#updates=coauthor")}
     @objc func openNote(){show("/#memo")}
     @objc func openLibrary(){show("/#folders")}
     @objc func openSources(){show("/#sources")}

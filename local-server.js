@@ -1,4 +1,5 @@
-// Personal edition. Bind to loopback only. No browsing of paths, uploads or data writes.
+// Personal edition. Bind to loopback only. No browsing of paths or uploads.
+import { createUpdates } from './mac/updates.js'
 import { createServer } from 'node:http'
 import { finderInfo, finderFolder, listArrivals, getArrival } from './mac/finder.js'
 import { readFileSync, realpathSync, statSync, existsSync, createReadStream } from 'node:fs'
@@ -167,12 +168,15 @@ export function server({
   port = 5361,
   root = process.env.RESEARCH_OS_HOME || path.resolve(base, '../.research-os-personal'),
   sync = refresh,
+  autoStudy = false,
+  study,
   reveal = (folder) => run('/usr/bin/open', [folder], { timeout: 8000 }),
 } = {}) {
   const installed = installedApps()
   root = path.resolve(root)
   const secret = randomBytes(32).toString('hex')
-  return createServer(async (req, res) => {
+  const cloud = study || (autoStudy ? createUpdates(root) : null)
+  const app = createServer(async (req, res) => {
     const host = '127.0.0.1:' + (port || req.socket.localPort)
     res.setHeader('Cache-Control', 'private, no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -216,10 +220,22 @@ export function server({
           })
           return streamFile(file, res)
         }
+        if (route === '/private/updates') {
+          if (req.method === 'GET') return json(res, 200, cloud?.view() || { enabled: false })
+          if (
+            req.method !== 'POST' ||
+            req.headers.origin !== 'http://' + host ||
+            !/^application\/json(?:$|;)/i.test(req.headers['content-type'] || '')
+          )
+            return json(res, 403, { error: 'Origin' })
+          if (!cloud?.control?.(await bodyOf(req))) return json(res, 400, { error: 'Request' })
+          return json(res, 200, cloud.view())
+        }
         if (route === '/private/catalog' && req.method === 'GET')
           return json(res, 200, {
             ...loadCatalog(root),
             finder: await finderInfo(root),
+            linked: !!cloud?.enabled,
             slack: !!process.env.SLACK_USER_TOKEN,
             mac: process.platform === 'darwin',
           })
@@ -307,6 +323,11 @@ export function server({
       else res.destroy()
     }
   })
+  if (cloud?.enabled) {
+    app.once('listening', () => cloud.start())
+    app.once('close', () => cloud.stop())
+  }
+  return app
 }
 if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
   const port = 5361,
@@ -315,7 +336,7 @@ if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
     if (process.argv.includes('--open') && process.platform === 'darwin')
       spawn('/usr/bin/open', [address], { stdio: 'ignore' })
   }
-  const app = server({ port })
+  const app = server({ port, autoStudy: true })
   app.on('error', async (e) => {
     if (e.code === 'EADDRINUSE') {
       try {

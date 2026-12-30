@@ -118,7 +118,9 @@ export function scheduleOf(projects, today) {
   return projects
     .filter((p) => p.phase !== '完了')
     .flatMap((p) =>
-      (p.events || []).filter((x) => x.scheduled && x.date >= today).map((x) => ({ ...x, p })),
+      (p.events || [])
+        .filter((x) => x.scheduled && (x.endDay || x.date) >= today)
+        .map((x) => ({ ...x, p })),
     )
     .sort((a, b) => a.date.localeCompare(b.date))
 }

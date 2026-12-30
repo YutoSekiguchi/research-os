@@ -25,6 +25,7 @@ import {
   formatBytes,
   librarySize,
 } from './library.js'
+import { autoReference } from './live'
 import { materialText, shelfOf } from './research'
 import { SendMaterial } from './SendMaterial'
 import { importFiles } from './folders'
@@ -118,6 +119,27 @@ export function MaterialList({ records, view, showFolder = false, compact = fals
           r.versions.length > 1 && r.versions.length + '版',
           !compact && dayLabel(v.at),
         ].filter(Boolean)
+        if (r[autoReference] && safeURL(v.url))
+          return (
+            <div className="material-line source-file" key={r.id}>
+              <a
+                className="material-file"
+                href={safeURL(v.url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={r.name}
+              >
+                <FileMark item={r} compact={compact} />
+                <span className="grow">
+                  <strong>{r.name}</strong>
+                  <small>{detail.join('　')}</small>
+                  {project && <small>{project.title}</small>}
+                  {r.caption && <span className="record-caption">{r.caption}</span>}
+                </span>
+                <ArrowUpRight size={17} />
+              </a>
+            </div>
+          )
         return (
           <div className="material-line" key={r.id}>
             <button className="material-file" onClick={() => view(r.id, page || 1)} title={r.name}>
@@ -163,12 +185,13 @@ export function MaterialShelf({ records, view, showFolder = false, initial = '',
   const [order, sort] = useState('recent')
   const [limit, more] = useState(20)
   const { data: d } = useApp()
+  const auto = records.filter((r) => r[autoReference]).length
   const counts = records.reduce((o, r) => ({ ...o, [r.kind]: (o[r.kind] || 0) + 1 }), {})
   const rows = useMemo(
     () =>
       sortedRecords(
         records.filter((r) => {
-          if (kind && kind !== r.kind) return false
+          if (kind === 'connected' ? !r[autoReference] : kind && kind !== r.kind) return false
           if (!q.trim()) return true
           return (
             norm(
@@ -199,21 +222,23 @@ export function MaterialShelf({ records, view, showFolder = false, initial = '',
             </select>
           </div>
           <div className="kind-filter">
-            {[['', 'すべて'], ...Object.entries(fileKinds).filter(([k]) => counts[k])].map(
-              ([k, text]) => (
-                <button
-                  key={k}
-                  aria-pressed={kind === k}
-                  onClick={() => {
-                    only(k)
-                    more(20)
-                  }}
-                >
-                  {text}
-                  <small>{k ? counts[k] : records.length}</small>
-                </button>
-              ),
-            )}
+            {[
+              ['', 'すべて'],
+              ...(auto ? [['connected', '連携先']] : []),
+              ...Object.entries(fileKinds).filter(([k]) => counts[k]),
+            ].map(([k, text]) => (
+              <button
+                key={k}
+                aria-pressed={kind === k}
+                onClick={() => {
+                  only(k)
+                  more(20)
+                }}
+              >
+                {text}
+                <small>{k === 'connected' ? auto : k ? counts[k] : records.length}</small>
+              </button>
+            ))}
           </div>
         </>
       )}

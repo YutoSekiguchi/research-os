@@ -400,6 +400,13 @@ const fromItem = (item, pid) => ({
   due: validDay(item.due) ? item.due : '',
   source: sourceLabel[item.kind] || '資料',
   sourceKey: item.key,
+  ...(item.liveId
+    ? {
+        follow: item.pinDue
+          ? false
+          : { id: item.liveId, due: item.due || '', time: item.liveTime || '' },
+      }
+    : {}),
   fromRecord: item.record || '',
   fromReview: item.reviewId || '',
   checkpoint: item.checkpoint || '',

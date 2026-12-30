@@ -19,3 +19,11 @@ test-results/
 finder.json
 研究フォルダ/
 *.webloc
+
+# Mac-only filters, connection state, and normalised results
+connections.json
+connections.json.*.tmp
+research-updates.json
+research-updates.json.*.tmp
+catalog.json
+connections.json.install.tmp

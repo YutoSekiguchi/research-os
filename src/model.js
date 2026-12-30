@@ -45,6 +45,15 @@ export const validate = (d) =>
           (!x.due || (typeof x.due === 'string' && Number.isFinite(Date.parse(x.due)))),
       ),
   ) &&
+  (!d.updateRules ||
+    (typeof d.updateRules === 'object' &&
+      !Array.isArray(d.updateRules) &&
+      Object.entries(d.updateRules).every(
+        ([k, v]) =>
+          /^(?:gmail|drive|slack|calendar|due)-[a-f0-9]{32}$/.test(k) &&
+          typeof v === 'string' &&
+          v.length <= 130,
+      ))) &&
   validLibrary(d)
 export const demo = {
   projects: [

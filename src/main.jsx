@@ -35,7 +35,7 @@ import {
   textOf,
 } from './data'
 import './app.css'
-import { Home, Projects, Extras, DeskModals, useDesk, shade } from './Studio'
+import { Home, Projects, Extras, DeskModals, useDesk, shade, AutomaticTasks } from './Studio'
 import { materialText, overviewText, highlightProjects } from './research'
 import { matchOrCreate } from './intake'
 import { current, fileKinds, portable } from './library'
@@ -536,6 +536,13 @@ function App() {
         star: fd.has('star'),
         done: fd.has('done'),
       })
+    if (
+      k === 'tasks' &&
+      row.id &&
+      (row.follow || row.sourceKey) &&
+      (obj.due !== row.due || row.pid !== obj.pid)
+    )
+      obj.follow = false
     if (k === 'tasks' && row.id && row.id === focus?.id && obj.done)
       throw Error('時間を計測中です。「止めて記録」から完了にしてください。')
     if (k === 'notes') {
@@ -640,7 +647,12 @@ function App() {
               {project(t.pid)?.title}
             </span>
             <span>{t.minutes}分</span>
-            {t.due && <time dateTime={t.due}>{dateText(t.due)}</time>}
+            {t.due && (
+              <time dateTime={t.due}>
+                {dateText(t.due)}
+                {typeof t.follow?.time === 'string' && t.follow.time ? '　' + t.follow.time : ''}
+              </time>
+            )}
           </small>
           {t.link ? (
             <Link href={t.link}>{t.source || '元の資料'}を開く</Link>
@@ -811,6 +823,8 @@ function App() {
     window.scrollTo(0, 0)
   }
   const desk = useDesk({ jump, open, selected, task, done, notes, reviews })
+  const automatic =
+    show === 'done' ? [] : desk.items.filter(test).sort((a, b) => daysLeft(a.due) - daysLeft(b.due))
   const weekPanel = (
     <Section
       title={week === 0 ? '今日からの7日間' : dateText(dates[0]) + ' から'}
@@ -922,6 +936,29 @@ function App() {
     { label: '資料のリンクを登録', type: '追加', action: () => desk.capture('link') },
     { label: '取り込み設定', type: '連携', action: desk.connect },
     { label: '研究フォルダを作る', type: '追加', action: () => open('projects') },
+    ...(desk.b.cloud.linked
+      ? [
+          { label: '研究の更新', type: '連携', action: () => desk.updates() },
+          { label: '共著の更新', type: '連携', action: () => desk.updates('coauthor') },
+          ...desk.live.rows.map((x) => ({
+            label: x.title,
+            type: x.tag || '連携',
+            text: [x.day, x.time, x.detail, ...x.projects.map((p) => p.title)].filter(Boolean).join(' '),
+            action: () =>
+              desk.updates(
+                'all',
+                x.day
+                  ? x.superseded || (x.endDay || x.day) < desk.b.today
+                    ? 'history'
+                    : 'dates'
+                  : x.kind === 'message'
+                    ? 'messages'
+                    : 'files',
+                { query: x.title, source: x.source },
+              ),
+          })),
+        ]
+      : []),
     ...desk.records.map((r) => ({
       label: r.name,
       type: fileKinds[r.kind],
@@ -1077,7 +1114,14 @@ function App() {
       {page === 'projects' && <Projects s={desk} />}
       {page === 'tasks' && (
         <>
-          <Heading title="タスク" note="期限・研究ごとに作業を整理します。">
+          <Heading
+            title="タスク"
+            note={
+              desk.b.cloud.linked
+                ? '依頼や締切から拾った作業は、そのまま始められます。'
+                : '期限・研究ごとに作業を整理します。'
+            }
+          >
             <Btn onClick={() => setBatch('')}>まとめて追加</Btn>
             {loadTasks()}
             <Btn disabled={!d.projects.length} icon={CalendarPlus} onClick={exportTasks}>
@@ -1091,7 +1135,15 @@ function App() {
             ) : (
               <>
                 {tools}
-                <div className="list">{sorted.length ? sorted.map(task) : no}</div>
+                {show !== 'done' && (automatic.length > 0 || d.rules?.length > 0) && (
+                  <AutomaticTasks s={desk} items={automatic} filter={filter} />
+                )}
+                {!!sorted.length && !!automatic.length && <h2>登録したタスク</h2>}
+                {sorted.length ? (
+                  <div className="list">{sorted.map(task)}</div>
+                ) : automatic.length ? null : (
+                  no
+                )}
               </>
             )}
           </Section>
@@ -1270,6 +1322,7 @@ function App() {
               <div className="grid2">
                 <Field label="期限">
                   <input type="date" name="due" defaultValue={row.due || ''} />
+                  {!!row.follow && <small>連携元の締切を反映中。変更した日付は固定します。</small>}
                 </Field>
                 <Field label="所要時間の目安（分）">
                   <input

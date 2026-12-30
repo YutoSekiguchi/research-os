@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCloud, CloudSettings } from './Cloud'
 import { useFinderInbox, FinderOptions } from './FinderInbox'
 import { Dialog, Btn, Field, useApp } from './ui'
 import { localDay, uid } from './data'
@@ -32,6 +33,7 @@ export function useConnections() {
   const local = isLocal()
   const [device, deviceSet] = useState({ loading: local && personal })
   const [state, show] = useState({ list: [], actions: [] })
+  const cloud = useCloud(!!device.linked && personal && local)
   const finder = useFinderInbox(device, personal && local)
   const [today, date] = useState(localDay)
   const attempt = useRef(0)
@@ -47,6 +49,7 @@ export function useConnections() {
         mac: seed.mac,
         finder: seed.finder,
         slack: seed.slack,
+        linked: !!seed.linked,
         count: names.length,
         version: seed.version,
       }
@@ -88,6 +91,8 @@ export function useConnections() {
     async (authorize = false) => {
       const id = ++attempt.current
       const connections = JSON.parse(raw)
+      if (device.linked || (local && device.loading))
+        for (const kind of ['mail', 'calendar', 'slack']) delete connections[kind]
       const jobs = jobsFor(connections, local)
       last.current = Date.now()
       if (!jobs.length) {
@@ -129,7 +134,7 @@ export function useConnections() {
         }),
       )
     },
-    [raw, local],
+    [raw, local, device.linked, device.loading],
   )
   const invalidate = useCallback(() => {
     attempt.current += 1
@@ -161,6 +166,7 @@ export function useConnections() {
     device,
     state,
     finder,
+    cloud,
     today,
     change,
     refresh,
@@ -232,8 +238,10 @@ export function Connections({ bridge: b, close, pid = '', onDrop }) {
         <p className="notice">「自分用」に切り替えると、この端末で使う連携先を選べます。</p>
       ) : (
         <>
+          <CloudSettings cloud={b.cloud} />
+          {b.cloud.linked && <strong>その他の取り込み先</strong>}
           <p>
-            選んだ場所を、起動時と5分以上たってから画面に戻ったときに読み直します。元の資料や相手のメッセージは変更しません。
+            ここで選んだ場所を、起動時と5分以上たってから画面に戻ったときに読み直します。元の資料や相手のメッセージは変更しません。
           </p>
           <FinderOptions finder={b.finder} />
           {state.list.length > 0 && (
@@ -293,6 +301,7 @@ export function Connections({ bridge: b, close, pid = '', onDrop }) {
           )}
           <div className="stack compact">
             {switches
+              .filter(([key]) => !b.cloud.linked || !['slack', 'calendar', 'mail'].includes(key))
               .filter(([key]) =>
                 key === 'suite'
                   ? local || location.pathname.includes('/research-os/')

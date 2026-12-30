@@ -34,6 +34,8 @@ import {
   shelfOf,
 } from './research'
 import { MaterialShelf } from './Materials'
+import { orderedSchedule, compactDates, shelfRecords } from './live'
+import { UpdatesBrief } from './Updates'
 import './research.css'
 
 export function Ref({ s, item, large = false }) {
@@ -128,10 +130,10 @@ function NotebookIcon({ color, size = 25 }) {
   )
 }
 function Tags({ s, p, paint }) {
-  const count = s.records.filter((r) => r.pid === p.id).length
+  const count = s.records.filter((r) => r.pid === p.id).length + s.live.filesFor(p.id).length
   const tasks = s.d.tasks.filter((t) => t.pid === p.id && !t.done).length
   const color = paint(p, s.d.projects.indexOf(p))[1]
-  const soon = scheduleOf([p], s.b.today)[0]
+  const soon = scheduleOf([s.live.forProject(p)], s.b.today)[0]
   return (
     <button
       className="index-line"
@@ -285,14 +287,23 @@ function monthDay(day) {
 }
 export function Upcoming({ s }) {
   const featured = nextPresentation(s)
-  const events = scheduleOf(s.d.projects, s.b.today).filter(
-    (x) => !featured || x.p !== featured.p || x.date !== featured.date || x.label !== featured.label,
+  const events = orderedSchedule(scheduleOf(s.live.projects, s.b.today)).filter(
+    (x) =>
+      !featured || x.p.id !== featured.p.id || x.date !== featured.date || x.label !== featured.label,
   )
-  const sets = groups(events, (x) => x.date)
+  const sets = groups(compactDates(events), (x) => x.date)
   if (!sets.length) return null
   return (
     <section className="date-index">
-      <RowTitle>今後の予定</RowTitle>
+      <div className="between">
+        <RowTitle>今後の予定</RowTitle>
+        {s.b.cloud.linked && (
+          <button className="text-skip" onClick={() => s.updates('all', 'dates')}>
+            すべて
+            <ChevronRight size={14} />
+          </button>
+        )}
+      </div>
       {sets.slice(0, 4).map(([date, items]) => {
         const { month, day, week } = monthDay(date)
         const ordered = [...items].sort((a, b) => (b.p.priority || 0) - (a.p.priority || 0))
@@ -306,9 +317,27 @@ export function Upcoming({ s }) {
               <small>{week}曜</small>
             </time>
             <div>
-              <button onClick={() => s.visit(first.p.id, 'timeline')} title={first.p.title}>
+              <button
+                onClick={() =>
+                  first.following.length
+                    ? s.updates('all', 'dates', { query: first.label })
+                    : s.visit(first.p.id, 'timeline')
+                }
+                title={first.p.title}
+              >
                 <b>{first.label}</b>
                 <small>{first.detail || first.p.title}</small>
+                {!!first.following.length && (
+                  <small>
+                    以降　
+                    {first.following
+                      .map((r) => {
+                        const { month, day } = monthDay(r.date)
+                        return month + '/' + day
+                      })
+                      .join('、')}
+                  </small>
+                )}
               </button>
               {ordered.length > 1 && (
                 <details>
@@ -318,7 +347,7 @@ export function Upcoming({ s }) {
                   {ordered.slice(1).map((event, i) => (
                     <button key={i} onClick={() => s.visit(event.p.id, 'timeline')}>
                       {event.label}
-                      <small>{event.p.short || event.p.title}</small>
+                      <small>{event.detail || event.p.short || event.p.title}</small>
                     </button>
                   ))}
                 </details>
@@ -333,7 +362,7 @@ export function Upcoming({ s }) {
 export function Chronology({ s, p }) {
   if (!p.events?.length) return null
   const calendar = [...p.events].sort((a, b) => a.date.localeCompare(b.date))
-  const future = calendar.filter((x) => x.scheduled && x.date >= s.b.today)
+  const future = calendar.filter((x) => x.scheduled && (x.endDay || x.date) >= s.b.today)
   const past = calendar.filter((x) => !future.includes(x)).reverse()
   return (
     <section className="chronology">
@@ -348,11 +377,12 @@ export function Chronology({ s, p }) {
               <div key={i} className="chrono-item">
                 <time dateTime={x.date}>
                   {x.date.replaceAll('-', '.')}
-                  {x.scheduled && x.date < s.b.today && <small>当時の予定</small>}
+                  {x.scheduled && (x.endDay || x.date) < s.b.today && <small>当時の予定</small>}
                 </time>
                 <div>
                   <strong>{x.label}</strong>
                   {x.detail && <p>{x.detail}</p>}
+                  {x.liveURL && <Link href={x.liveURL}>{x.liveSource}で開く</Link>}
                   <References s={s} refs={x.refs} />
                 </div>
               </div>
@@ -384,6 +414,7 @@ function Neighbours({ s, p, paint }) {
 }
 export function Subfolders({ s, p, short = false }) {
   const docs = s.records.filter((r) => r.pid === p.id)
+  const count = docs.length + s.live.filesFor(p.id).length
   const parts = groups(docs, shelfOf)
   if (!parts.length) return null
   const reset = () => s.visit(p.id, 'files')
@@ -393,7 +424,7 @@ export function Subfolders({ s, p, short = false }) {
         <RowTitle
           extra={
             <button className="text-skip" onClick={reset}>
-              全{docs.length}件 <ChevronRight size={15} />
+              全{count}件 <ChevronRight size={15} />
             </button>
           }
         >
@@ -404,7 +435,7 @@ export function Subfolders({ s, p, short = false }) {
         {!short && (
           <button onClick={reset} aria-pressed={!s.collection}>
             <Files size={16} />
-            すべて<small>{docs.length}</small>
+            すべて<small>{count}</small>
           </button>
         )}
         {parts.map(([name, rows]) => (
@@ -430,10 +461,11 @@ export function ResearchFiles({ s, p, docs }) {
   return (
     <div className="files-area">
       {!!docs.length && <Subfolders s={s} p={p} />}
+
       {shelf && <small className="shelf-target">ここで追加する資料は「{shelf}」に入ります。</small>}
       <MaterialShelf
         key={s.catalog + '/' + shelf}
-        records={pick}
+        records={shelf ? pick : shelfRecords(pick, s.live, p.id)}
         initial={s.catalog}
         view={s.view}
         onAdd={() => s.capture('link')}
@@ -530,7 +562,7 @@ function Pocket({ s, p, pick }) {
   )
 }
 export function Brief({ s, p, paint, tools, agenda, extra }) {
-  const next = scheduleOf([p], s.b.today)[0]
+  const next = scheduleOf([s.live.forProject(p)], s.b.today)[0]
   const pins = s.records.filter((r) => r.pid === p.id && r.pin)
   const pick = [
     ...pins.map((r) => ({ id: recordKey(r), label: r.name, version: current(r).id })),
@@ -578,6 +610,7 @@ export function Brief({ s, p, paint, tools, agenda, extra }) {
             <small>{next.detail}</small>
           </button>
         )}
+        <UpdatesBrief s={s} p={p} />
         {pick.length > 0 && (
           <section>
             <RowTitle>すぐ開く</RowTitle>

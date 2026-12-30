@@ -1,7 +1,10 @@
 import { useState, useEffect, useEffectEvent, useMemo } from 'react'
 import { Btn, Dialog, Field, Link, useApp, required } from './ui'
 import { uid, dateText, daysLeft, download, safeURL, countdown, replaceBy } from './data'
-import { suggestedWork, takeAction, sourceLabel, milestoneDone } from './intake'
+import { liveDesk, shelfRecords, reconcileDueDates } from './live'
+import { StreamStrip } from './Cloud'
+import { Updates } from './Updates'
+import { takeAction, sourceLabel, milestoneDone } from './intake'
 
 import { dossier, upcoming, duration } from './model'
 import { useConnections, Connections, FolderChoice } from './Connections'
@@ -81,12 +84,28 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
     records.some((r) => r.pid === pid && shelfOf(r) === collection)
       ? collection
       : ''
-  const items = useMemo(() => suggestedWork(d, b.state.actions, b.today), [d, b.state.actions, b.today])
+  const [stream, setStream] = useState({ scope: 'all' })
+  const live = useMemo(
+    () => liveDesk(d, b.cloud.data, b.state.actions, b.today),
+    [d, b.cloud.data, b.state.actions, b.today],
+  )
+  const applyChangedDates = useEffectEvent(() => {
+    if (b.cloud.linked && b.personal) set((prev) => reconcileDueDates(prev, live.rows), false)
+  })
+  useEffect(() => {
+    if (live.rows.length) applyChangedDates()
+  }, [live.rows])
+  const items = live.items
+  const updates = (scope = 'all', section = 'overview', search = {}) => {
+    setStream({ scope, section, ...search })
+    viewAll('updates')
+    jump('')
+  }
   const visit = (id = '', which = 'overview', kind = '', shelf = '') => {
     setCollection(shelf)
     tab(which)
     filter(kind)
-    if (!id) viewAll(which === 'files' ? 'files' : 'folders')
+    if (!id) viewAll(['files', 'updates'].includes(which) ? which : 'folders')
     jump(id)
   }
   const browse = (name = '') => {
@@ -165,6 +184,13 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
   const deepLink = useEffectEvent(() => {
     if (!b.local || b.device.loading || !b.personal) return
     const route = location.hash.slice(1)
+    if (route === 'updates' || route.startsWith('updates=')) {
+      const role = new URLSearchParams(route).get('updates')
+      if (b.cloud.linked) updates(['coauthor', 'lead'].includes(role) ? role : 'all')
+      else browse()
+      history.replaceState(null, '', location.pathname + location.search)
+      return
+    }
     if (['folders', 'memo', 'sources'].includes(route)) {
       if (route === 'folders') browse()
       if (route === 'memo') capture()
@@ -186,7 +212,11 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
       const which = params.get('tab')
       visit(
         project.id,
-        ['goals', 'files', 'review', 'log', 'timeline'].includes(which) ? which : 'overview',
+        ['goals', 'files', 'review', 'log', 'timeline', ...(b.cloud.linked ? ['updates'] : [])].includes(
+          which,
+        )
+          ? which
+          : 'overview',
         '',
         params.get('shelf') || '',
       )
@@ -251,6 +281,10 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
     selected,
     records,
     items,
+    live,
+    stream,
+    setStream,
+    updates,
     dialog,
     show,
     connect,
@@ -307,7 +341,17 @@ function EditSuggestion({ item, act, close }) {
       save="タスクに残す"
       submit={(fd) => {
         const title = required(fd.get('title'))
-        act({ ...item, pid, title, due: fd.get('due'), minutes: Number(fd.get('minutes')) }, 'keep')
+        act(
+          {
+            ...item,
+            pid,
+            title,
+            pinDue: fd.get('due') !== (item.due || '') || pid !== item.pid,
+            due: fd.get('due'),
+            minutes: Number(fd.get('minutes')),
+          },
+          'keep',
+        )
         close()
       }}
     >
@@ -331,6 +375,11 @@ function EditSuggestion({ item, act, close }) {
           />
         </Field>
       </div>
+      {item.liveId && (
+        <small>
+          連携元の締切が変わると期限も変わります。自分で期限を変更するとその日付を優先します。
+        </small>
+      )}
       {item.evidence && (
         <div className="source-quote">
           <small>手がかり</small>
@@ -446,8 +495,9 @@ function IntakeActions({ s, add = false }) {
 }
 function ConnectBtn({ s, small = false }) {
   const { state } = s.b
-  const withIssue = state.pending || state.list.some((x) => x.error)
-  const count = state.list.length
+  const withIssue =
+    s.b.cloud.problem || s.b.cloud.partial || state.pending || state.list.some((x) => x.error)
+  const count = state.list.length + s.b.cloud.active.length
   return (
     <button
       className={'bridge-btn' + (withIssue ? ' issue' : '')}
@@ -494,11 +544,12 @@ function Folders({ s, rows, list = false }) {
     <div className={list ? 'file-table' : 'folders-shelf'}>
       {rows.map((p) => {
         const files = s.records.filter((r) => r.pid === p.id)
+        const linked = s.live.filesFor(p.id).length
         const checks = s.items.filter((x) => x.pid === p.id).length
         const active = s.d.tasks.filter((t) => t.pid === p.id && !t.done).length
         const color = shade(p, s.d.projects.indexOf(p))
         const info = [
-          files.length ? files.length + '件の資料' : '',
+          files.length + linked ? files.length + linked + '件の資料' : '',
           active ? '作業 ' + active + '件' : '',
           checks ? '候補 ' + checks + '件' : '',
         ].filter(Boolean)
@@ -709,6 +760,37 @@ function Decisions({ s, pid }) {
   )
 }
 
+export function AutomaticTasks({ s, items, filter }) {
+  const [limit, more] = useState(6)
+  return (
+    <div className="auto-tasks">
+      {items.length > 0 && (
+        <>
+          <HeadingRow title="研究から拾った作業" count={items.length}>
+            {s.b.cloud.linked && (
+              <button className="text-skip" onClick={() => s.updates('all', 'dates', { pid: filter })}>
+                予定と締切
+                <ChevronRight size={14} />
+              </button>
+            )}
+          </HeadingRow>
+          <div className="auto-task-list">
+            {items.slice(0, limit).map((x) => (
+              <Suggestion key={x.key} s={s} item={x} folder={filter} />
+            ))}
+          </div>
+          {items.length > limit && (
+            <button className="text-skip" onClick={() => more(limit + 10)}>
+              さらに表示
+              <ChevronDown size={14} />
+            </button>
+          )}
+        </>
+      )}
+      <Decisions s={s} pid={filter} />
+    </div>
+  )
+}
 function Agenda({ s, pid = '', details = false, budget = 0, setBudget }) {
   const [howMany, more] = useState(details ? 18 : 5)
   const items = s.items.filter((x) => !pid || x.pid === pid)
@@ -840,7 +922,7 @@ function Recent({ s, pid = '', limit = 5 }) {
   )
 }
 function Deadlines({ s }) {
-  const open = s.d.projects.filter((p) => p.phase !== '完了')
+  const open = s.live.projects.filter((p) => p.phase !== '完了')
   const milestones = open.flatMap((p) =>
     (p.milestones || [])
       .filter((m) => m.due && !milestoneDone(s.d, m))
@@ -907,6 +989,7 @@ export function Home({ s, weekPanel, budget, setBudget }) {
         </div>
         {first ? <ConnectBtn s={s} /> : <IntakeActions s={s} />}
       </header>
+      <StreamStrip s={s} />
       <FinderNews s={s} />
       {s.b.device.error && (
         <div className="notice red" role="alert">
@@ -1244,6 +1327,9 @@ function Details({ s, p }) {
 function Folder({ s, p }) {
   const filter = (x) => x.pid === p.id
   const tab = s.startTab
+  const projected = s.live.forProject(p)
+  const news = s.live.inFolder.get(p.id) || []
+  const dossierCount = s.live.filesFor(p.id).length
   const docs = s.records.filter(filter)
   const reviews = s.d.reviews.filter(filter)
   const logs = s.d.notes.filter(filter)
@@ -1260,9 +1346,12 @@ function Folder({ s, p }) {
   return (
     <div className="desk-page folder-view" style={{ '--ink': color[1], '--fold': color[2] }}>
       <div className="between crumbs">
-        <button className="text-skip" onClick={() => s.visit('')}>
+        <button
+          className="text-skip"
+          onClick={() => (s.overview === 'updates' ? s.visit('', 'updates') : s.visit(''))}
+        >
           <ArrowLeft size={15} />
-          研究フォルダ
+          {s.overview === 'updates' ? '研究の更新' : '研究フォルダ'}
         </button>
         {!!p.group && (
           <button className="crumb-parent" onClick={() => s.browse(groupOf(p))}>
@@ -1315,8 +1404,9 @@ function Folder({ s, p }) {
         items={[
           ['overview', '概要'],
           ['goals', '目標と作業', tasks.length + s.items.filter((x) => x.pid === p.id).length],
-          ['files', '資料', docs.length],
-          ...(p.events?.length ? [['timeline', '経過・予定', p.events.length]] : []),
+          ...(s.b.cloud.linked ? [['updates', '更新', news.length]] : []),
+          ['files', '資料', docs.length + dossierCount],
+          ...(projected.events?.length ? [['timeline', '経過・予定', projected.events.length]] : []),
           ['review', '査読', reviews.length],
           ['log', '履歴', logs.length],
         ]}
@@ -1341,7 +1431,8 @@ function Folder({ s, p }) {
           }
         />
       )}
-      {tab === 'timeline' && <Chronology s={s} p={p} />}
+      {tab === 'updates' && s.b.cloud.linked && <Updates s={s} folder={p} />}
+      {tab === 'timeline' && <Chronology s={s} p={projected} />}
       {tab === 'overview' && !hasBrief && (
         <div className="desk-columns">
           <div className="desk-stack">
@@ -1415,6 +1506,7 @@ export function Projects({ s }) {
   const active = projects.filter((x) => x.phase !== '完了')
   const rows = sortedFolders(s.overview === 'closed' ? done : active)
   if (s.selected) return <Folder key={s.pid} s={s} p={s.selected} />
+  if (s.overview === 'updates' && s.b.cloud.linked) return <Updates s={s} />
   return (
     <div className="desk-page">
       <header className="desk-intro">
@@ -1432,21 +1524,25 @@ export function Projects({ s }) {
               s.search('')
               s.group('')
               s.filter('')
+              if (x === 'updates') return s.updates()
               s.viewAll(x)
             }}
             items={[
               ['folders', 'フォルダ', active.length],
-              ['files', 'すべての資料', s.records.length],
+              ...(s.b.cloud.linked ? [['updates', '研究の更新']] : []),
+              ['files', 'すべての資料', s.records.length + s.live.filesFor().length],
               ['closed', '完了', done.length],
             ]}
           />
           {s.overview === 'files' ? (
-            <MaterialShelf
-              showFolder
-              records={s.records}
-              view={s.view}
-              onAdd={() => s.capture('link')}
-            />
+            <>
+              <MaterialShelf
+                showFolder
+                records={shelfRecords(s.records, s.live)}
+                view={s.view}
+                onAdd={() => s.capture('link')}
+              />
+            </>
           ) : (
             <Directory
               s={s}
