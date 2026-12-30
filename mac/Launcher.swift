@@ -24,6 +24,7 @@ private func projectURL() -> URL? {
 
 final class LibraryLauncher: NSObject, NSApplicationDelegate {
     private var server: Process?
+    private var serverPipe: Pipe?
     private var button: NSStatusItem?
     private var stopped = false
     private var ready = false
@@ -160,16 +161,19 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         let child=Process()
         child.currentDirectoryURL=root
         child.executableURL=URL(fileURLWithPath:node)
-        child.arguments=["local-server.js"]
+        child.arguments=["local-server.js", "--menu-bar"]
         var environment=ProcessInfo.processInfo.environment
         environment["PATH"]=URL(fileURLWithPath:node).deletingLastPathComponent().path+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         child.environment=environment
-        child.standardInput=FileHandle.nullDevice
+        // A pipe also closes if the app exits before applicationWillTerminate.
+        let input=Pipe()
+        child.standardInput=input
         child.standardOutput=FileHandle.nullDevice
         child.standardError=FileHandle.nullDevice
         do {
             try child.run()
             server=child
+            serverPipe=input
             launchCount=0
             verify()
         } catch {
@@ -230,7 +234,7 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification){
         stopped=true
-        if let proc=server,proc.isRunning {proc.terminate()}
+        try? serverPipe?.fileHandleForWriting.close()
     }
 }
 if CommandLine.arguments.contains("--check"){

@@ -2,7 +2,32 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { addRehearsal, targetFor } from '../src/rehearsals.js'
 import { canLoadTool, resolveTool, hostedApp } from '../src/toolRoutes.js'
-import { server } from '../local-server.js'
+import { EventEmitter, once } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { closeWithLauncher, server } from '../local-server.js'
+
+test('only the menu-owned server stops when its launcher pipe closes', async () => {
+  for (const abrupt of [true, false]) {
+    const input = new PassThrough()
+    const app = new EventEmitter()
+    let closed = 0
+    app.listening = true
+    app.close = () => {
+      app.listening = false
+      closed++
+      app.emit('close')
+    }
+    const done = once(app, 'close')
+    closeWithLauncher(app, input)
+    input.write('still alive')
+    assert.equal(closed, 0)
+    if (abrupt) input.destroy()
+    else input.end()
+    await done
+    assert.equal(closed, 1)
+    assert.equal(input.listenerCount('end'), 0)
+  }
+})
 const base = 'http://127.0.0.1:5361/'
 const apps = new Set([
   'paper-radar',

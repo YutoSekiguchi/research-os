@@ -333,6 +333,23 @@ export function server({
   }
   return app
 }
+// Only the signed menu app holds the writing end. A lost menu process
+// must not leave a second copy of the private service behind.
+export function closeWithLauncher(app, input) {
+  const stop = () => {
+    if (app.listening) app.close()
+  }
+  input.once('end', stop)
+  input.once('close', stop)
+  input.once('error', stop)
+  app.once('close', () => {
+    input.off('end', stop)
+    input.off('close', stop)
+    input.off('error', stop)
+    input.pause()
+  })
+  input.resume()
+}
 if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
   const port = 5361,
     address = 'http://127.0.0.1:' + port + '/'
@@ -358,6 +375,7 @@ if (path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url)) {
     process.exitCode = 1
   })
   app.listen(port, '127.0.0.1', () => {
+    if (process.argv.includes('--menu-bar')) closeWithLauncher(app, process.stdin)
     console.log(
       'Research OS  ' +
         address +
