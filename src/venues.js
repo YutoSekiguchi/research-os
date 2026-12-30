@@ -21,7 +21,7 @@ export function conferenceLabel(venue) {
       .replace(/\s+/g, ' ')
     if (!name || other.test(name)) continue
     if (![meeting, withEdition, acronym, shortName].some((pattern) => pattern.test(name))) continue
-    const [, title, editions] = name.toLowerCase().match(/^(.+?)(?:\s*['’]?(\d{2,4}(?:・\d{2,4})*))?$/u)
+    const [, title, editions] = name.toUpperCase().match(/^(.+?)(?:\s*['’]?(\d{2,4}(?:・\d{2,4})*))?$/u)
     if (!names.has(title)) names.set(title, new Set())
     if (editions) for (const n of editions.split('・')) names.get(title).add(n)
   }

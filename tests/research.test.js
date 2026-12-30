@@ -36,20 +36,25 @@ test('folder captions distinguish meetings from notes, publication outlets and p
     assert.equal(conferenceLabel(value), '')
   }
   assert.equal(conferenceLabel('数理研究会 · 文献紹介 · Journal of Testing'), '数理研究会')
-  assert.equal(conferenceLabel('UIST 2030 · 学会誌 · 実験ノート'), 'uist 2030')
-  assert.equal(conferenceLabel('HCI 研究会'), 'hci 研究会')
-  assert.equal(conferenceLabel('IUI'), 'iui')
-  assert.equal(conferenceLabel('IEEE VIS 2032 / ACM CHI 2033'), 'ieee vis 2032 · acm chi 2033')
+  assert.equal(conferenceLabel('UIST 2030 · 学会誌 · 実験ノート'), 'UIST 2030')
+  assert.equal(conferenceLabel('HCI 研究会'), 'HCI 研究会')
+  assert.equal(conferenceLabel('IUI'), 'IUI')
+  assert.equal(conferenceLabel('IEEE VIS 2032 / ACM CHI 2033'), 'IEEE VIS 2032 · ACM CHI 2033')
+})
+
+test('conference abbreviations use capitals regardless of the input case', () => {
+  assert.equal(conferenceLabel('hci · cHi · HCI'), 'HCI · CHI')
+  assert.equal(conferenceLabel('ｈｃｉ 12 · Chi 2030'), 'HCI 12 · CHI 2030')
 })
 
 test('folder captions preserve meeting numbers, combine repeats and skip paper numbers', () => {
   const raw = ' ＡＢＣ １２・ １３ · UIST2031 · ABC 14・22番 · uist 2031 '
-  assert.equal(conferenceLabel(raw), 'abc 12・13・14 · uist 2031')
+  assert.equal(conferenceLabel(raw), 'ABC 12・13・14 · UIST 2031')
   assert.equal(
     conferenceLabel('CHI’31、国際会議・情報シンポジウム'),
-    'chi 31 · 国際会議 · 情報シンポジウム',
+    'CHI 31 · 国際会議 · 情報シンポジウム',
   )
-  assert.equal(conferenceLabel('ABC 12・23番'), 'abc 12')
+  assert.equal(conferenceLabel('ABC 12・23番'), 'ABC 12')
 })
 
 function catalog() {
