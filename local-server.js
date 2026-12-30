@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import { extract, plain, suggestionKey } from './src/intake.js'
 import { localDay, safeURL } from './src/data.js'
 import config from './src/config.js'
+import { canLoadTool } from './src/toolRoutes.js'
 import { fromEvent } from './src/event.js'
 const run = promisify(execFile)
 const base = fileURLToPath(new URL('.', import.meta.url))
@@ -182,7 +183,9 @@ export function server({
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('X-Frame-Options', 'DENY')
+    // Only opt-in index pages of installed companion apps can be framed here.
+    const framed = canLoadTool(req, installed)
+    res.setHeader('X-Frame-Options', framed ? 'SAMEORIGIN' : 'DENY')
     res.setHeader('Permissions-Policy', 'camera=(),geolocation=()')
     const name = req.url.split('/')[1]
     const net =
@@ -195,7 +198,8 @@ export function server({
       'Content-Security-Policy',
       "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' " +
         net +
-        "; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors " +
+        (framed ? "'self'" : "'none'"),
     )
     if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== 'http://' + host))
       return json(res, 403, { error: 'Origin' })

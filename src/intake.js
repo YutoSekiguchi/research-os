@@ -7,6 +7,7 @@ export const sourceLabel = {
   paper: '原稿',
   slides: 'スライド',
   note: '作業ログ',
+  writing: '作業机',
   review: '査読',
   file: '資料',
   checkpoint: '目標',
@@ -408,6 +409,7 @@ const fromItem = (item, pid) => ({
       }
     : {}),
   fromRecord: item.record || '',
+  ...(item.draftId ? { fromDraft: item.draftId } : {}),
   fromReview: item.reviewId || '',
   checkpoint: item.checkpoint || '',
   link: safeURL(item.url),
@@ -517,6 +519,21 @@ export function suggestedWork(d, external = [], today = localDay()) {
       n.taskId || n.title.startsWith('完了　') ? n.title.split('\n').slice(1).join('\n') : n.title
     for (const s of extract(memo, { kind: 'note', anchor: localDay(0, n.at), limit: 3 }))
       collect({ ...s, pid: n.pid, key: suggestionKey('note', n.id, s.title) })
+  }
+  for (const p of open) {
+    for (const doc of p.writing || []) {
+      for (const t of doc.next)
+        collect({
+          title: t.title,
+          kind: 'writing',
+          due: t.due || '',
+          pid: p.id,
+          draftId: doc.id,
+          key: suggestionKey('writing', doc.id, t.title),
+          why: doc.title || '無題',
+          evidence: t.line,
+        })
+    }
   }
   for (const r of d.library || []) {
     const v = r.versions[0]

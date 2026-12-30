@@ -29,6 +29,10 @@ import {
   ChevronRight,
 } from 'lucide-react'
 import cfg from './config'
+import { resolveTool } from './toolRoutes.js'
+import { ToolHost } from './ToolHost'
+import { targetFor, addRehearsal } from './rehearsals.js'
+import { quickFind, sections } from './quickFind.js'
 import { textOf, localDay, uid, download, parseRecord, formatError, safeURL } from './data'
 import { readSlot, writeSlot, pack, derive, unlock, protectedFile, openProtected } from './vault'
 import { OfflineSettings, NetworkNote } from './offline'
@@ -161,6 +165,14 @@ export function useFinder(factory) {
 function Finder({ nav, go, close, registry, apps }) {
   const [q, setQ] = useState(''),
     [idx, setIdx] = useState(0)
+  const [group, scope] = useState('')
+  const [limit, show] = useState(32)
+  const hits = useRef(null)
+  const reset = () => {
+    setIdx(0)
+    show(32)
+    if (hits.current) hits.current.scrollTop = 0
+  }
   const options = [
     ...nav.map(([key, label, icon]) => ({
       label,
@@ -176,17 +188,13 @@ function Finder({ nav, go, close, registry, apps }) {
       action: apps,
     },
   ]
-  const words = q.toLowerCase().normalize('NFKC').trim().split(/\s+/)
-  const list = options
-    .filter((item) => {
-      const val = [item.type, item.label, item.text].join(' ').normalize('NFKC').toLowerCase()
-      return words.every((w) => val.includes(w))
-    })
-    .slice(0, 40)
+  const result = quickFind(options, q, group)
+  const list = result.list.slice(0, limit)
   const choose = (i) => {
     if (list[i]) {
       close()
-      list[i].action()
+      if (list[i].version) list[i].action(list[i].page)
+      else list[i].action()
     }
   }
   return (
@@ -198,10 +206,10 @@ function Finder({ nav, go, close, registry, apps }) {
           type="search"
           aria-label="画面・記録を探す"
           value={q}
-          placeholder="画面・記録を探す"
+          placeholder="研究名、資料の本文、予定など"
           onChange={(e) => {
             setQ(e.target.value)
-            setIdx(0)
+            reset()
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
@@ -209,36 +217,82 @@ function Finder({ nav, go, close, registry, apps }) {
               e.preventDefault()
               choose(idx)
             }
-            if (['ArrowDown', 'ArrowUp'].includes(e.key) && list.length) {
+            if (['ArrowDown', 'ArrowUp'].includes(e.key) && result.list.length) {
               e.preventDefault()
-              let j = (idx + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length
+              const n = result.list.length
+              const j = (idx + (e.key === 'ArrowDown' ? 1 : -1) + n) % n
+              if (j >= limit) show(Math.max(j + 1, limit + 32))
               setIdx(j)
-              document.getElementById('hit-' + j)?.scrollIntoView({
-                block: 'nearest',
-              })
+              requestAnimationFrame(() =>
+                document.getElementById('hit-' + j)?.scrollIntoView({
+                  block: 'nearest',
+                }),
+              )
             }
           }}
         />
       </div>
-      <div className="hitlist">
-        {list.map(({ label, icon: Icon, type }, i) => (
+      <div className="find-scope" role="group" aria-label="検索対象">
+        {['', ...sections].map((g) => (
+          <button
+            key={g}
+            type="button"
+            aria-label={g || 'すべて'}
+            aria-pressed={group === g}
+            onClick={() => {
+              scope(g)
+              reset()
+              hits.current
+                ?.closest('dialog')
+                ?.querySelector('input[type=search]')
+                ?.focus({ preventScroll: true })
+            }}
+          >
+            {g || 'すべて'}
+            {q.trim() && <span>{g ? result.counts[g] : result.total}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="hitlist find-results" ref={hits}>
+        {list.map(({ label, icon: Icon, type, detail }, i) => (
           <button
             type="button"
             className={'choice ' + (i === idx ? 'current' : '')}
             key={i}
             id={'hit-' + i}
+            aria-current={i === idx ? 'true' : undefined}
             onClick={() => choose(i)}
           >
             {Icon ? <Icon size={17} /> : <ChevronRight size={16} />}
-            <span className="grow">{label}</span>
+            <span className="grow">
+              {label}
+              {detail && <span className="find-detail">{detail}</span>}
+            </span>
             <small>{type}</small>
           </button>
         ))}
+        {result.list.length > limit && (
+          <button type="button" className="find-more" onClick={() => show(limit + 32)}>
+            さらに表示　残り{result.list.length - limit}件
+          </button>
+        )}
         {!list.length && (
           <div className="blank" role="status">
             <SearchX size={26} />
             <b>見つかりませんでした</b>
-            <p className="muted">語句を短くしてみてください。</p>
+            {group && result.total > 0 ? (
+              <button
+                className="text-skip"
+                onClick={() => {
+                  scope('')
+                  reset()
+                }}
+              >
+                すべての対象で探す
+              </button>
+            ) : (
+              <p className="muted">語句を短くしてみてください。</p>
+            )}
           </div>
         )}
       </div>
@@ -247,6 +301,23 @@ function Finder({ nav, go, close, registry, apps }) {
   )
 }
 export const useApp = () => useContext(Context)
+export function ToolLink({ href, children, ...props }) {
+  const { openTool } = useApp()
+  return (
+    <a
+      {...props}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.button !== 0) return
+        if (openTool(href)) e.preventDefault()
+      }}
+    >
+      {children}
+    </a>
+  )
+}
 export function Btn({ children, icon: Icon, variant = '', className = '', ...props }) {
   return (
     <button type="button" className={'btn ' + variant + ' ' + className} {...props}>
@@ -340,10 +411,10 @@ export function Switches({ value, set, items, label = '表示切替' }) {
 export function Link({ href, children, className = 'link' }) {
   const u = safeURL(href)
   return u ? (
-    <a className={className} href={u} target="_blank" rel="noopener noreferrer">
+    <ToolLink className={className} href={u}>
       {children}
       <ArrowUpRight size={15} />
-    </a>
+    </ToolLink>
   ) : (
     <span className="muted">{children}</span>
   )
@@ -657,6 +728,20 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
     timer.current = setTimeout(() => setNote(null), alert ? 8500 : 3200)
   }
   const [peer, peerSet] = useState('')
+  const [tool, displayTool] = useState(null)
+  function openTool(href) {
+    const target = resolveTool(href, location.href, localSession ? localApps : null)
+    if (!target || window.parent !== window || !store || locked || tool) return false
+    if (modal === 'apps') setModal('')
+    const project = localSession && store.slot === 'personal' ? targetFor(store.data, target) : null
+    displayTool({ ...target, pid: project?.id })
+    return true
+  }
+  function closeTool() {
+    const name = tool?.slug
+    displayTool(null)
+    queueMicrotask(() => window.dispatchEvent(new CustomEvent('research-tool-closed', { detail: name })))
+  }
   const drafts = useRef(new Map())
   const reflectUpdate = useEffectEvent(async () => {
     const prior = current.current
@@ -905,7 +990,9 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
     }
     current.current = obj
     setStore(obj)
-    if (undo) setLastUndo(prev.data)
+    // Autosaving text must not let an unrelated whole-workspace undo roll back a draft.
+    if (undo === 'writing') setLastUndo(null)
+    else if (undo) setLastUndo(prev.data)
     if (prev.slot === 'memory') {
       dead.current = true
       return
@@ -1067,9 +1154,12 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
         page,
         go,
         registry,
+        openTool,
+        apps: () => setModal('apps'),
         drafts,
         host,
         data: store?.data,
+        status,
         set,
         insert,
         notify,
@@ -1184,6 +1274,9 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
                 </button>
               </div>
               <div className="row tight util">
+                <Btn icon={LayoutGrid} variant="ghost tool-launcher" onClick={() => setModal('apps')}>
+                  ツール
+                </Btn>
                 <button
                   className="small-mode"
                   title={personal ? 'データ管理' : '自分用に切り替え'}
@@ -1285,13 +1378,11 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
         <Dialog title="アプリ一覧" close={() => setModal('')}>
           <div className="switch-apps">
             {cfg.apps.map(([k, t], i) => (
-              <a
+              <ToolLink
                 className={'switch-app' + (k === cfg.name ? ' current' : '')}
                 aria-current={k === cfg.name ? 'page' : undefined}
                 key={k}
                 href={appAddress(k)}
-                target="_blank"
-                rel="noopener noreferrer"
               >
                 <img alt="" width={34} height={34} src={'./suite/' + k + '.svg'} />
                 <span className="grow">
@@ -1301,8 +1392,12 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
                     {names[i]}
                   </small>
                 </span>
-                <ArrowUpRight size={15} />
-              </a>
+                {resolveTool(appAddress(k), location.href, localSession ? localApps : null) ? (
+                  <ChevronRight size={15} />
+                ) : (
+                  <ArrowUpRight size={15} />
+                )}
+              </ToolLink>
             ))}
           </div>
           <div className="between">
@@ -1660,6 +1755,15 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
             <X size={16} />
           </button>
         </div>
+      )}
+      {tool && store && !locked && (
+        <ToolHost
+          tool={tool}
+          close={closeTool}
+          log={(entry) => {
+            if (tool.pid && store.slot === 'personal') set((prev) => addRehearsal(prev, tool.pid, entry))
+          }}
+        />
       )}
     </Context.Provider>
   )

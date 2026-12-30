@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { Btn, useApp } from './ui'
+import { Btn, ToolLink, useApp } from './ui'
 import { isLocal, bytesFor } from './library.js'
 import { uid } from './data.js'
 
@@ -14,7 +14,7 @@ function destination(name) {
 }
 
 export function SendMaterial({ version: v, record: r, project }) {
-  const { mode } = useApp()
+  const { mode, openTool } = useApp()
   const [status, report] = useState('')
   const cleanup = useRef()
   useEffect(() => () => cleanup.current?.(), [v.id, mode])
@@ -50,7 +50,7 @@ export function SendMaterial({ version: v, record: r, project }) {
       if (data.type === 'ready') {
         ready = true
         channel.postMessage({ type: 'offer', size: v.size, name: v.name, version: v.id, kind: r.kind })
-        report('開いたタブで資料を確認してください。')
+        report('開いた画面で資料を確認してください。')
       } else if (data.type === 'cancel') {
         finish()
         report('')
@@ -69,25 +69,36 @@ export function SendMaterial({ version: v, record: r, project }) {
         finish()
       }
     }
-    report('タブが開かない場合は、ポップアップの設定を確認してください。')
-    window.open(
-      path + '#transfer=' + nonce + (app === 'paper-checker' && group ? '&' + group : ''),
-      '_blank',
-      'noopener,noreferrer',
-    )
+    const href = path + '#transfer=' + nonce + (app === 'paper-checker' && group ? '&' + group : '')
+    if (openTool(href)) {
+      const leave = () => {
+        if (!requested) {
+          finish()
+          report('')
+        }
+      }
+      window.addEventListener('research-tool-closed', leave, { once: true })
+      cleanup.current = () => {
+        window.removeEventListener('research-tool-closed', leave)
+        finish()
+      }
+    } else {
+      report('タブが開かない場合は、ポップアップの設定を確認してください。')
+      window.open(href, '_blank', 'noopener,noreferrer')
+    }
   }
   return (
     <>
       {coach &&
         (linkedDeck ? (
-          <a
+          <ToolLink
             className="btn small"
             target="_blank"
             rel="noopener noreferrer"
             href={deck + '#deck=' + encodeURIComponent(project.coach)}
           >
             発表を練習 <ArrowUpRight size={14} />
-          </a>
+          </ToolLink>
         ) : (
           canTransfer && (
             <Btn variant="small" onClick={() => offer('presentation-coach', deck)}>
@@ -97,14 +108,14 @@ export function SendMaterial({ version: v, record: r, project }) {
         ))}
       {check &&
         (original && group && v.ext === 'pdf' ? (
-          <a
+          <ToolLink
             className="btn small"
             target="_blank"
             rel="noopener noreferrer"
             href={checker + '#' + group}
           >
             原稿を照合 <ArrowUpRight size={14} />
-          </a>
+          </ToolLink>
         ) : (
           canTransfer && (
             <Btn variant="small" onClick={() => offer('paper-checker', checker)}>

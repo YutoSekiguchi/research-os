@@ -86,6 +86,11 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         status.button?.toolTip="Research OS"
         let menu=NSMenu()
         menu.addItem(menuItem("今日の研究を開く",#selector(openDesk),"o"))
+        menu.addItem(menuItem("作業机を開く",#selector(openWriting),"w"))
+        menu.addItem(menuItem("研究の予定",#selector(openPlanner),"d"))
+        menu.addItem(menuItem("進捗報告をまとめる",#selector(openReport),"r"))
+        menu.addItem(menuItem("メモを残す",#selector(openNote),"n"))
+        menu.addItem(.separator())
         if let root=project {
             let settings=root.deletingLastPathComponent().appendingPathComponent(".research-os-personal/connections.json")
             if manager.fileExists(atPath:settings.path),settings.resolvingSymlinksInPath().path==settings.standardizedFileURL.path {
@@ -93,7 +98,6 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
                 menu.addItem(menuItem("共著の予定・資料",#selector(openCollaborations),"k"))
             }
         }
-        menu.addItem(menuItem("メモを残す",#selector(openNote),"n"))
         menu.addItem(menuItem("研究フォルダを開く",#selector(openLibrary)))
         if let root=project {
             addResearchMenu(to:menu,root:root)
@@ -103,11 +107,16 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
                 ("project-dock","Project Dock")
             ]
             let local=apps.filter { manager.fileExists(atPath:root.deletingLastPathComponent().appendingPathComponent($0.0+"/docs/index.html").path) }
-            if !local.isEmpty { menu.addItem(.separator()) }
+            let tools=NSMenu()
             for (slug,name) in local {
                 let entry=menuItem(name,#selector(openTool(_:)))
                 entry.representedObject=slug
-                menu.addItem(entry)
+                tools.addItem(entry)
+            }
+            if tools.numberOfItems>0 {
+                let item=NSMenuItem(title:"研究ツールを個別に開く",action:nil,keyEquivalent:"")
+                item.submenu=tools
+                menu.addItem(item)
             }
         }
         menu.addItem(.separator())
@@ -203,6 +212,9 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         if let id=item.representedObject as? String { show("/#project="+id) }
     }
     @objc func openDesk(){show("/")}
+    @objc func openWriting(){show("/#work")}
+    @objc func openPlanner(){show("/#calendar")}
+    @objc func openReport(){show("/#report")}
     @objc func openChanges(){show("/#updates")}
     @objc func openCollaborations(){show("/#updates=coauthor")}
     @objc func openNote(){show("/#memo")}

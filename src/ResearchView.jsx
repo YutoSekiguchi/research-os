@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
   ChevronRight,
-  ChevronDown,
   CalendarDays,
   BookOpen,
   FileText,
@@ -17,8 +16,8 @@ import {
   Files,
   Link2,
 } from 'lucide-react'
-import { Btn, Dialog, Field, Link, SearchBox, Switches } from './ui'
-import { dateText, daysLeft, replaceBy } from './data'
+import { Btn, Dialog, Field, Link, ToolLink, SearchBox, Switches } from './ui'
+import { clock, dateText, daysLeft, replaceBy } from './data'
 import { suggestionKey } from './intake'
 import { current } from './library'
 import {
@@ -34,7 +33,7 @@ import {
   shelfOf,
 } from './research'
 import { MaterialShelf } from './Materials'
-import { orderedSchedule, compactDates, shelfRecords } from './live'
+import { shelfRecords } from './live'
 import { UpdatesBrief } from './Updates'
 import { conferenceLabel } from './venues'
 import { VenueLabel } from './VenueLabel'
@@ -288,84 +287,6 @@ export function Directory({ s, rows, paint, grid }) {
   )
 }
 
-function monthDay(day) {
-  const t = new Date(day + 'T12:00:00')
-  return { day: t.getDate(), month: t.getMonth() + 1, week: '日月火水木金土'[t.getDay()] }
-}
-export function Upcoming({ s }) {
-  const featured = nextPresentation(s)
-  const events = orderedSchedule(scheduleOf(s.live.projects, s.b.today)).filter(
-    (x) =>
-      !featured || x.p.id !== featured.p.id || x.date !== featured.date || x.label !== featured.label,
-  )
-  const sets = groups(compactDates(events), (x) => x.date)
-  if (!sets.length) return null
-  return (
-    <section className="date-index">
-      <div className="between">
-        <RowTitle>今後の予定</RowTitle>
-        {s.b.cloud.linked && (
-          <button className="text-skip" onClick={() => s.updates('all', 'dates')}>
-            すべて
-            <ChevronRight size={14} />
-          </button>
-        )}
-      </div>
-      {sets.slice(0, 4).map(([date, items]) => {
-        const { month, day, week } = monthDay(date)
-        const ordered = [...items].sort((a, b) => (b.p.priority || 0) - (a.p.priority || 0))
-        const first = ordered[0]
-        return (
-          <div className="next-date" key={date}>
-            <time dateTime={date}>
-              <strong>
-                {month}/{day}
-              </strong>
-              <small>{week}曜</small>
-            </time>
-            <div>
-              <button
-                onClick={() =>
-                  first.following.length
-                    ? s.updates('all', 'dates', { query: first.label })
-                    : s.visit(first.p.id, 'timeline')
-                }
-                title={first.p.title}
-              >
-                <b>{first.label}</b>
-                <small>{first.detail || first.p.title}</small>
-                {!!first.following.length && (
-                  <small>
-                    以降　
-                    {first.following
-                      .map((r) => {
-                        const { month, day } = monthDay(r.date)
-                        return month + '/' + day
-                      })
-                      .join('、')}
-                  </small>
-                )}
-              </button>
-              {ordered.length > 1 && (
-                <details>
-                  <summary>
-                    同日の予定　ほか{ordered.length - 1}件 <ChevronDown size={12} />
-                  </summary>
-                  {ordered.slice(1).map((event, i) => (
-                    <button key={i} onClick={() => s.visit(event.p.id, 'timeline')}>
-                      {event.label}
-                      <small>{event.detail || event.p.short || event.p.title}</small>
-                    </button>
-                  ))}
-                </details>
-              )}
-            </div>
-          </div>
-        )
-      })}
-    </section>
-  )
-}
 export function Chronology({ s, p }) {
   if (!p.events?.length) return null
   const calendar = [...p.events].sort((a, b) => a.date.localeCompare(b.date))
@@ -541,12 +462,12 @@ export function RehearsalLink({ s, p, className = 'link' }) {
   const apps = document.querySelector('meta[name="research-apps"]')?.content?.split(' ') || []
   if (!s.b.local || !p?.coach || !apps.includes('presentation-coach')) return null
   return (
-    <Link
+    <ToolLink
       className={className}
       href={location.origin + '/presentation-coach/#deck=' + encodeURIComponent(p.coach)}
     >
-      {rehearsalLabel(p)}
-    </Link>
+      {rehearsalLabel(p)} <Play size={14} />
+    </ToolLink>
   )
 }
 function Pocket({ s, p, pick }) {
@@ -885,6 +806,7 @@ export function NextTalk({ s }) {
   const { p, slides, v } = ready
   const apps = document.querySelector('meta[name="research-apps"]')?.content?.split(' ') || []
   const coach = s.b.local && apps.includes('presentation-coach')
+  const last = s.d.notes.find((n) => n.pid === p.id && n.rehearsal?.deck === p.coach)?.rehearsal
   return (
     <section className="next-talk">
       {v.cover && (
@@ -905,18 +827,42 @@ export function NextTalk({ s }) {
         </button>
         <b>{p.title}</b>
         <small>{ready.detail}</small>
+        {last && (
+          <button className="talk-last" onClick={() => s.visit(p.id, 'log')}>
+            前回　{clock(last.seconds)} ・ {last.spoken}/{last.slides}枚 <ChevronRight size={13} />
+          </button>
+        )}
       </div>
       <div className="talk-tools">
         <Btn variant="small" icon={FileText} onClick={() => s.view(slides.id, 1, v.id)}>
           スライド
         </Btn>
+        {coach ? (
+          <ToolLink
+            className="btn small"
+            href={
+              location.origin + '/presentation-coach/#deck=' + encodeURIComponent(p.coach) + '&script=1'
+            }
+          >
+            <Pencil size={15} />
+            発表台本
+          </ToolLink>
+        ) : (
+          <Btn
+            variant="small"
+            icon={Pencil}
+            onClick={() => s.bench(p.id, { ref: { id: slides.id, page: 1, version: v.id } })}
+          >
+            原稿を書く
+          </Btn>
+        )}
         {coach && (
-          <Link
+          <ToolLink
             className="btn primary small"
             href={location.origin + '/presentation-coach/#deck=' + encodeURIComponent(p.coach)}
           >
-            {ready.practice || '発表を練習'}
-          </Link>
+            {ready.practice || '発表を練習'} <Play size={14} />
+          </ToolLink>
         )}
       </div>
     </section>

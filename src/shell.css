@@ -304,7 +304,7 @@ html {
   padding-inline: 8px;
 }
 .topbar .data-btn {
-  margin-right: -8px;
+  margin-right: 0;
 }
 .mini-brand,
 .small-mode,
@@ -624,14 +624,92 @@ dialog:has(.command-input) {
   margin-top: clamp(10px, 9dvh, 85px);
   max-height: 82dvh;
 }
-.command-input {
+.search.command-input {
+  flex: none;
+  min-height: 45px;
   padding: 4px 13px;
   border-radius: 12px;
+}
+.search.command-input svg {
+  flex: none;
+}
+.search.command-input input[type='search'] {
+  width: 100%;
+  min-width: 0;
+}
+.dialog-body:has(.command-input) {
+  gap: 12px;
 }
 .command-input input[type='search'] {
   font-size: 16px;
 }
-.command-input + .hitlist .choice {
+.find-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+}
+.find-scope button,
+.find-more {
+  border: none;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.find-scope button span {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-left: 5px;
+}
+.find-scope button[aria-pressed='true'],
+.find-scope button:hover,
+.find-more:hover {
+  background: var(--tint);
+  color: var(--accent);
+}
+.find-scope button[aria-pressed='true'] {
+  font-weight: 650;
+}
+.find-results.hitlist {
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(47dvh, 450px);
+  overscroll-behavior: contain;
+}
+.find-detail {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.find-results .choice .grow {
+  min-width: 0;
+}
+.find-results .choice small {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .find-scope {
+    gap: 3px;
+  }
+  .find-scope button {
+    font-size: 12px;
+    padding: 8px;
+  }
+  .find-scope:has(span) button {
+    flex: 1 0 28%;
+  }
+  .find-results .choice {
+    font-size: 14px;
+  }
+}
+.find-results .choice {
   border-radius: 10px;
   text-align: left;
   line-height: 1.55;

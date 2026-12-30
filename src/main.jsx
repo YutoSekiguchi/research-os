@@ -36,16 +36,18 @@ import {
 } from './data'
 import './app.css'
 import { Home, Projects, Extras, DeskModals, useDesk, shade, AutomaticTasks } from './Studio'
+import { Planner } from './Planner.jsx'
 import { materialText, overviewText, highlightProjects } from './research'
 import { conferenceLabel } from './venues'
 import { matchOrCreate } from './intake'
 import { current, fileKinds, portable } from './library'
-import { pageFor } from './Materials'
+import { labels as sourceNames } from './live.js'
 import {
   Sun,
   Folder,
   Check,
   CalendarDays,
+  ListChecks,
   MessageSquareText,
   BookOpen,
   Plus,
@@ -81,11 +83,28 @@ import {
 const nav = [
   ['today', '今日', Sun],
   ['projects', '研究', Folder],
-  ['tasks', 'タスク', CalendarDays],
+  ['calendar', '予定', CalendarDays],
+  ['tasks', 'タスク', ListChecks],
   ['review', '査読対応', MessageSquareText],
   ['notes', '作業ログ', BookOpen],
 ]
 const guide = [
+  [
+    'まとめて探す',
+    '検索ボタンか ⌘ K で、いまの研究、予定、連絡、下書き、資料の本文を探せます。言葉をスペースで区切ると、すべてを含む結果に絞れます。',
+  ],
+  [
+    '資料を見ながら書く',
+    '研究の「作業机」で資料を並べて、ページを出典に追加できます。進捗メモは最初の編集から自動保存されます。⌘ + Enter で次の作業を書き残すと候補になります。',
+  ],
+  [
+    '予定を見渡す',
+    '予定には締切・目標・作業候補も並びます。候補から空き時間に作業枠を置けます。作業枠はこのブラウザに保存され、外部のカレンダーには送信しません。',
+  ],
+  [
+    '発表と進捗報告',
+    '「ツール」から原稿チェックや発表練習を開けます。「作業ログ」からは最近の記録を研究ごとにまとめ、編集してWordやMarkdownで書き出せます。',
+  ],
   [
     '資料を置く',
     '今日の画面にPDFやPowerPointをドロップできます。議事録やメール、URLもそのまま貼り付けられます。',
@@ -119,7 +138,7 @@ const labels = {
 const dueBadge = (d) => (
   <Tag tone={!d ? 'gray' : daysLeft(d) < 0 ? 'red' : daysLeft(d) < 2 ? 'amber' : ''}>{countdown(d)}</Tag>
 )
-function FocusBar({ task, timer, set, stop }) {
+function FocusBar({ task, timer, set, stop, bench }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     setNow(Date.now())
@@ -141,6 +160,7 @@ function FocusBar({ task, timer, set, stop }) {
             <small>目安 {task.minutes}分</small>
           </div>
           <b>{task.title}</b>
+          {safeURL(task.link) && <Link href={task.link}>元の資料を開く</Link>}
         </div>
         <div className="row tight">
           <Btn
@@ -154,6 +174,7 @@ function FocusBar({ task, timer, set, stop }) {
           >
             {paused ? '再開' : '一時停止'}
           </Btn>
+          {bench && <Btn onClick={bench}>作業机</Btn>}
           <Btn icon={Square} variant="primary" onClick={() => stop(false)}>
             止めて記録
           </Btn>
@@ -464,7 +485,7 @@ function App() {
     if (
       !confirm(
         k === 'projects'
-          ? 'このフォルダと、関連する目標・資料の登録・タスク・査読対応・作業ログを削除しますか？ 元ファイルには影響しません。'
+          ? 'このフォルダと、関連する下書き・作業枠・目標・資料の登録・タスク・査読対応・作業ログを削除しますか？ 元ファイルには影響しません。'
           : 'この記録を削除しますか？',
       )
     )
@@ -823,7 +844,7 @@ function App() {
     } else setDetail(id)
     window.scrollTo(0, 0)
   }
-  const desk = useDesk({ jump, open, selected, task, done, notes, reviews })
+  const desk = useDesk({ jump, open, selected, task, done, notes, reviews, startTime })
   const automatic =
     show === 'done' ? [] : desk.items.filter(test).sort((a, b) => daysLeft(a.due) - daysLeft(b.due))
   const weekPanel = (
@@ -932,72 +953,148 @@ function App() {
       )}
     </Section>
   )
-  useFinder((q = '') => [
+  const short = (p) => p?.short || p?.title || ''
+  const searchProject = (p) =>
+    [p?.title, p?.short, p?.venue, p?.role, ...(p?.aliases || [])].filter(Boolean).join(' ')
+  const findNotes = d.projects.flatMap((p) =>
+    (p.writing || []).map((doc) => ({
+      label: doc.title || '無題',
+      type: '下書き',
+      group: '資料',
+      context: short(p),
+      text: searchProject(p) + ' ' + doc.body,
+      action: () => desk.bench(p.id, { docId: doc.id }),
+    })),
+  )
+  useFinder(() => [
+    {
+      label: '進捗報告をまとめる',
+      type: '書き出し',
+      text: '週報 会議 打ち合わせ Word Markdown',
+      action: () => desk.show({ type: 'report' }),
+    },
+    ...(d.projects.length
+      ? [
+          {
+            label: '作業机を開く',
+            type: '続きから',
+            text: '直前の下書き 執筆',
+            action: desk.continueWriting,
+          },
+        ]
+      : []),
+    ...findNotes,
     { label: 'メモを残す', type: '追加', action: () => desk.capture() },
     { label: '資料のリンクを登録', type: '追加', action: () => desk.capture('link') },
     { label: '取り込み設定', type: '連携', action: desk.connect },
     { label: '研究フォルダを作る', type: '追加', action: () => open('projects') },
+    ...d.projects.flatMap((p) => [
+      {
+        label: p.title,
+        type: '研究',
+        group: '研究',
+        onlySearch: true,
+        context: [p.role, conferenceLabel(p.venue)].filter(Boolean).join('　'),
+        text: overviewText(p),
+        action: () => desk.visit(p.id),
+      },
+      {
+        label: short(p),
+        type: '作業机',
+        group: '研究',
+        onlySearch: true,
+        context: '資料を見ながら書く',
+        text: searchProject(p) + ' 執筆',
+        action: () => desk.bench(p.id),
+      },
+    ]),
+    ...desk.dates.map((x) => ({
+      label: x.title,
+      type: x.tag || '予定',
+      group: '予定',
+      onlySearch: true,
+      context: [x.day, x.time, x.optional ? '任意' : '', x.projects.map(short).join('・')]
+        .filter(Boolean)
+        .join('　'),
+      text: [x.detail, sourceNames[x.source], ...x.projects.map(searchProject)].join(' '),
+      action: () => desk.calendar(x.day, '', x.id),
+    })),
     ...(desk.b.cloud.linked
       ? [
           { label: '研究の更新', type: '連携', action: () => desk.updates() },
           { label: '共著の更新', type: '連携', action: () => desk.updates('coauthor') },
-          ...desk.live.rows.map((x) => ({
-            label: x.title,
-            type: x.tag || '連携',
-            text: [x.day, x.time, x.detail, ...x.projects.map((p) => p.title)].filter(Boolean).join(' '),
-            action: () =>
-              desk.updates(
-                'all',
-                x.day
-                  ? x.superseded || (x.endDay || x.day) < desk.b.today
-                    ? 'history'
-                    : 'dates'
-                  : x.kind === 'message'
-                    ? 'messages'
-                    : 'files',
-                { query: x.title, source: x.source },
-              ),
-          })),
+          ...desk.live.rows
+            .filter((x) => !x.day || x.superseded)
+            .map((x) => ({
+              label: x.title,
+              type: x.tag || '連携',
+              group: x.day ? '予定' : x.kind === 'message' ? '連絡' : '資料',
+              onlySearch: true,
+              context: [
+                sourceNames[x.source],
+                x.day,
+                x.superseded ? '変更前' : '',
+                x.projects.map(short).join('・'),
+              ]
+                .filter(Boolean)
+                .join('　'),
+              text: [x.day, x.time, x.detail, ...x.projects.map(searchProject)]
+                .filter(Boolean)
+                .join(' '),
+              action: () =>
+                desk.updates(
+                  'all',
+                  x.day
+                    ? x.superseded || (x.endDay || x.day) < desk.b.today
+                      ? 'history'
+                      : 'dates'
+                    : x.kind === 'message'
+                      ? 'messages'
+                      : 'files',
+                  { query: x.title, source: x.source },
+                ),
+            })),
         ]
       : []),
     ...desk.records.map((r) => ({
       label: r.name,
       type: fileKinds[r.kind],
-      text: [
-        project(r.pid)?.title,
-        materialText(r),
-        ...current(r).pages,
-        ...(current(r).notes || []),
-      ].join(' '),
-      action: () => desk.view(r.id, pageFor(r, q) || 1),
+      group: '資料',
+      onlySearch: true,
+      version: current(r),
+      context: [short(project(r.pid)), r.collection].filter(Boolean).join('　'),
+      text: [searchProject(project(r.pid)), materialText(r)].join(' '),
+      action: (page) => desk.view(r.id, page || 1),
     })),
     ...desk.items.map((item) => ({
       label: item.title,
       type: '候補',
+      group: '作業',
+      context: short(project(item.pid)),
       text: item.why,
       action: () => desk.act(item, 'edit'),
-    })),
-    ...d.projects.map((p) => ({
-      label: p.title,
-      type: '研究',
-      text: overviewText(p),
-      action: () => desk.visit(p.id),
     })),
     ...d.tasks.map((t) => ({
       label: t.title,
       type: 'タスク',
+      group: '作業',
+      context: short(project(t.pid)),
       text: project(t.pid)?.title,
       action: () => open('tasks', t),
     })),
     ...d.reviews.map((t) => ({
       label: t.title,
       type: '査読',
+      group: '作業',
+      context: short(project(t.pid)),
       text: t.answer,
       action: () => open('reviews', t),
     })),
     ...d.notes.map((t) => ({
       label: t.title,
       type: 'ログ',
+      group: '作業',
+      context: short(project(t.pid)),
       action: () => open('notes', t),
     })),
   ])
@@ -1039,7 +1136,19 @@ function App() {
           }}
         />
       )}
-      {focus && <FocusBar task={focus} timer={d.timer} set={set} stop={stopTime} />}
+      {focus && (
+        <FocusBar
+          task={focus}
+          timer={d.timer}
+          set={set}
+          stop={stopTime}
+          bench={
+            selected?.id === focus.pid && desk.startTab === 'work'
+              ? null
+              : () => desk.bench(focus.pid, { docId: focus.fromDraft, record: focus.fromRecord })
+          }
+        />
+      )}
       {reviewTime && focus?.id === reviewTime.task && (
         <Dialog
           title="作業時間を記録"
@@ -1114,6 +1223,7 @@ function App() {
       <DeskModals s={desk} />
       {page === 'today' && <Home s={desk} weekPanel={weekPanel} budget={budget} setBudget={setBudget} />}
       {page === 'projects' && <Projects s={desk} />}
+      {page === 'calendar' && <Planner s={desk} />}
       {page === 'tasks' && (
         <>
           <Heading
@@ -1193,6 +1303,11 @@ function App() {
       {page === 'notes' && (
         <>
           <Heading title="作業ログ" note="次に開いたとき、どこから再開するかを残しましょう。">
+            {!!d.projects.length && (
+              <Btn icon={Download} onClick={() => desk.show({ type: 'report', pid: filter })}>
+                進捗報告
+              </Btn>
+            )}
             {action('notes', 'ログを残す')}
           </Heading>
           <Section className="stack">

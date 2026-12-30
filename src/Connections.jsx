@@ -149,10 +149,15 @@ export function useConnections() {
       if (Date.now() - last.current > 300000) refresh()
     }
     window.addEventListener('focus', focus)
+    const fromTool = () => {
+      if (JSON.parse(raw).suite === true) refresh()
+    }
+    window.addEventListener('research-tool-closed', fromTool)
     const tick = setInterval(() => date(localDay()), 60000)
     return () => {
       invalidate()
       window.removeEventListener('focus', focus)
+      window.removeEventListener('research-tool-closed', fromTool)
       clearInterval(tick)
     }
   }, [refresh, raw, invalidate])

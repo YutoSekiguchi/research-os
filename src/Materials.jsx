@@ -575,7 +575,7 @@ export function comparedPages(a, b) {
     (i) => tidy(a.pages[i]) !== tidy(b.pages[i]) || tidy(a.notes?.[i]) !== tidy(b.notes?.[i]),
   )
 }
-function DocPage({ v, page, scale }) {
+export function DocPage({ v, page, scale }) {
   const ref = useRef(),
     [pdf, show] = useState(null),
     [issue, report] = useState(''),
@@ -698,7 +698,7 @@ function Watch({ start }) {
   }, [start])
   return <b className="mono">{clock(now)}</b>
 }
-export function Viewer({ entry, close, jump }) {
+export function Viewer({ entry, close, jump, bench }) {
   const { data: d, set } = useApp()
   const r = (d.library || []).find((x) => x.id === entry.id)
   const [id, choose] = useState(entry.version || '')
@@ -903,6 +903,20 @@ export function Viewer({ entry, close, jump }) {
                     }}
                   >
                     {direct ? '保存版をダウンロード' : '原本を保存'}
+                  </Btn>
+                )}
+                {bench && (
+                  <Btn
+                    variant="small"
+                    onClick={() => {
+                      if (timer || note.trim() || editing)
+                        return report('資料のメモや変更、練習を記録してから移動できます。')
+                      markRead()
+                      close()
+                      bench(r.pid, { ref: { id: r.id, version: v.id, page } })
+                    }}
+                  >
+                    横に並べて書く
                   </Btn>
                 )}
                 <SendMaterial key={v.id} record={r} version={v} project={project} />

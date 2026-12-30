@@ -1,5 +1,5 @@
-import { useState, useEffect, useEffectEvent, useMemo } from 'react'
-import { Btn, Dialog, Field, Link, useApp, required } from './ui'
+import { useState, useEffect, useEffectEvent, useMemo, useRef } from 'react'
+import { Btn, Dialog, Field, Link, ToolLink, useApp, required } from './ui'
 import { uid, dateText, daysLeft, download, safeURL, countdown, replaceBy } from './data'
 import { liveDesk, shelfRecords, reconcileDueDates } from './live'
 import { StreamStrip } from './Cloud'
@@ -43,7 +43,6 @@ import {
   EditBrief,
   GroupStrip,
   ResearchFiles,
-  Upcoming,
   Reopen,
   NextTalk,
   RehearsalLink,
@@ -53,6 +52,12 @@ import { groupOf, highlightProjects, keyOf, resolveRef, shelfOf } from './resear
 import { isLocal } from './library'
 import { conferenceLabel } from './venues'
 import { VenueLabel } from './VenueLabel'
+import { planningRows } from './planner'
+import { Today, Resumes } from './Today'
+import { Workbench } from './Workbench'
+import { recentWriting } from './writing.js'
+import { Roundup } from './Roundup.jsx'
+import { validDay } from './intake'
 
 export const palette = {
   copper: ['朱色', '#c3653d', '#e69871'],
@@ -67,8 +72,8 @@ export function shade(p, index = 0) {
     ? palette[p.color]
     : Object.values(palette)[index % Object.keys(palette).length]
 }
-export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
-  const { page, go, data: d, set, notify } = useApp()
+export function useDesk({ jump, open, selected, task, done, notes, reviews, startTime }) {
+  const { page, go, data: d, set, notify, mode, openTool } = useApp()
   const b = useConnections()
   const [dialog, show] = useState(null)
   const [startTab, tab] = useState('overview')
@@ -98,18 +103,72 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
     if (live.rows.length) applyChangedDates()
   }, [live.rows])
   const items = live.items
+  const dates = useMemo(() => planningRows(d, live), [d, live])
+  const [plan, setPlan] = useState(null)
+  const [deskRequest, requestDesk] = useState(null)
+  const calendar = (day = b.today, pid = '', id = '', scope = 'all') => {
+    setPlan({
+      day,
+      pid,
+      id,
+      role: scope === 'coauthor' ? 'coauthor' : 'all',
+      group: scope === 'deadline' ? 'deadline' : '',
+    })
+    go('calendar')
+  }
   const updates = (scope = 'all', section = 'overview', search = {}) => {
     setStream({ scope, section, ...search })
     viewAll('updates')
     jump('')
   }
   const visit = (id = '', which = 'overview', kind = '', shelf = '') => {
+    if (which !== 'work') requestDesk(null)
     setCollection(shelf)
     tab(which)
     filter(kind)
     if (!id) viewAll(['files', 'updates'].includes(which) ? which : 'folders')
     jump(id)
   }
+  const bench = (id, request = {}) => {
+    requestDesk({ ...request, pid: id, key: uid() })
+    visit(id, 'work')
+  }
+  const continueWriting = () => {
+    const last = recentWriting(d.projects)[0]
+    const project = last?.p || highlightProjects(d, items, b.today, 1)[0] || d.projects[0]
+    if (project) bench(project.id, { docId: last?.doc.id })
+    else browse()
+  }
+  const checkedResume = useRef(false)
+  const resume = useEffectEvent(() => {
+    if (checkedResume.current) return
+    checkedResume.current = true
+    try {
+      const raw = sessionStorage.getItem('research-os:active-draft')
+      sessionStorage.removeItem('research-os:active-draft')
+      if (!raw || location.hash || performance.getEntriesByType('navigation')[0]?.type !== 'reload')
+        return
+      const saved = JSON.parse(raw)
+      const project = d.projects.find((p) => p.id === saved.pid)
+      if (saved.mode === mode && project?.writing?.some((x) => x.id === saved.docId)) {
+        const ref = resolveRef(
+          records.filter((r) => r.pid === project.id),
+          saved.ref,
+        )
+        bench(project.id, {
+          docId: saved.docId,
+          side: saved.side === 'book' ? 'book' : 'editor',
+          context: saved.context === true,
+          ref: ref && Number.isSafeInteger(ref.page) && ref.page > 0 ? saved.ref : undefined,
+        })
+      }
+    } catch {
+      /* Session storage can be disabled. Drafts remain in the vault. */
+    }
+  })
+  useEffect(() => {
+    resume()
+  }, [])
   const browse = (name = '') => {
     search('')
     group(name)
@@ -186,6 +245,12 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
   const deepLink = useEffectEvent(() => {
     if (!b.local || b.device.loading || !b.personal) return
     const route = location.hash.slice(1)
+    if (route === 'calendar' || route.startsWith('calendar=')) {
+      const day = new URLSearchParams(route).get('calendar')
+      calendar(validDay(day) ? day : b.today)
+      history.replaceState(null, '', location.pathname + location.search)
+      return
+    }
     if (route === 'updates' || route.startsWith('updates=')) {
       const role = new URLSearchParams(route).get('updates')
       if (b.cloud.linked) updates(['coauthor', 'lead'].includes(role) ? role : 'all')
@@ -193,7 +258,10 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
       history.replaceState(null, '', location.pathname + location.search)
       return
     }
-    if (['folders', 'memo', 'sources'].includes(route)) {
+    if (['folders', 'memo', 'sources', 'report', 'work'].includes(route)) {
+      if (['report', 'work'].includes(route) && !d.localImport && b.device.count) return
+      if (route === 'report') show({ type: 'report' })
+      if (route === 'work') continueWriting()
       if (route === 'folders') browse()
       if (route === 'memo') capture()
       if (route === 'sources') show({ type: 'connections', pid: '' })
@@ -212,6 +280,22 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
       const project = d.projects.find((p) => keyOf(p) === dest)
       if (!project) return missing('このブラウザにリンク先の研究フォルダがありません。')
       const which = params.get('tab')
+      const tool = params.get('tool')
+      if (tool === 'script' || tool === 'rehearse') {
+        const link = rehearsalFor({ kind: 'coach', pid: project.id })
+        history.replaceState(null, '', location.pathname + location.search)
+        if (document.querySelector('dialog[open]'))
+          return notify('編集中の画面を閉じてから、もう一度開いてください。', true)
+        visit(project.id)
+        if (!link || !openTool(link + (tool === 'script' ? '&script=1' : '')))
+          notify('この研究に対応する発表練習が見つかりません。', true)
+        return
+      }
+      if (which === 'work') {
+        bench(project.id)
+        history.replaceState(null, '', location.pathname + location.search)
+        return
+      }
       visit(
         project.id,
         ['goals', 'files', 'review', 'log', 'timeline', ...(b.cloud.linked ? ['updates'] : [])].includes(
@@ -244,8 +328,22 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
     return () => window.removeEventListener('hashchange', open)
   }, [b.device.loading, b.local, b.personal, d.localImport])
   const connect = () => show({ type: 'connections', pid })
+  const rehearsalFor = (item) => {
+    if (!b.local || item.kind !== 'coach') return ''
+    const p = d.projects.find((p) => p.id === item.pid)
+    if (
+      !p?.coach ||
+      !document
+        .querySelector('meta[name="research-apps"]')
+        ?.content.split(' ')
+        .includes('presentation-coach')
+    )
+      return ''
+    return '/presentation-coach/#deck=' + encodeURIComponent(p.coach)
+  }
   const act = (item, action) => {
     if (action === 'edit') return show({ type: 'edit', item })
+    if (action === 'start' && rehearsalFor(item) && openTool(rehearsalFor(item))) return true
     if (action === 'start' && d.timer)
       return notify('計測中の作業をいったん止めるか、候補をタスクに残せます。')
     set((prev) => takeAction(prev, item, action))
@@ -284,6 +382,15 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews }) {
     records,
     items,
     live,
+    dates,
+    bench,
+    continueWriting,
+    rehearsalFor,
+    deskRequest,
+    calendar,
+    plan,
+    setPlan,
+    startTime,
     stream,
     setStream,
     updates,
@@ -313,6 +420,7 @@ export function DeskModals({ s }) {
   const { dialog: x, show, visit, after, act, capture, b } = s
   const close = () => show(null)
   if (!x) return null
+  if (x.type === 'report') return <Roundup s={s} close={close} pid={x.pid} />
   if (x.type === 'brief') {
     const p = s.d.projects.find((t) => t.id === x.pid)
     return p ? <EditBrief s={s} p={p} close={close} /> : null
@@ -328,7 +436,15 @@ export function DeskModals({ s }) {
         after={after}
       />
     )
-  if (x.type === 'document') return <Viewer entry={x} close={close} jump={visit} />
+  if (x.type === 'document')
+    return (
+      <Viewer
+        entry={x}
+        close={close}
+        jump={visit}
+        bench={s.startTab === 'work' && s.pid ? null : s.bench}
+      />
+    )
   if (x.type === 'edit') return <EditSuggestion item={x.item} act={act} close={close} />
   if (x.type === 'milestone') return <MilestoneBox entry={x} close={close} />
   return null
@@ -657,6 +773,11 @@ function Source({ item: x, s }) {
     <div className="signal-source">
       <span className={'origin origin-' + x.kind}>{sourceLabel[x.kind] || '資料'}</span>
       {x.why && <small>{x.why}</small>}
+      {x.draftId && (
+        <button className="link" onClick={() => s.bench(x.pid, { docId: x.draftId })}>
+          原文を開く
+        </button>
+      )}
       {x.url ? (
         <Link href={x.url}>元を開く</Link>
       ) : record ? (
@@ -929,55 +1050,6 @@ function Recent({ s, pid = '', limit = 5 }) {
     </section>
   )
 }
-function Deadlines({ s }) {
-  const open = s.live.projects.filter((p) => p.phase !== '完了')
-  const milestones = open.flatMap((p) =>
-    (p.milestones || [])
-      .filter((m) => m.due && !milestoneDone(s.d, m))
-      .map((m) => ({ ...m, pid: p.id, slot: 'goals' })),
-  )
-  const dates = [
-    ...open.filter((x) => x.due).map((x) => ({ ...x, pid: x.id, slot: 'overview' })),
-    ...milestones,
-    ...upcoming(s.d)
-      .filter((t) => t.due)
-      .map((t) => ({ ...t, slot: 'task' })),
-    ...s.items
-      .filter(
-        (x) =>
-          x.due &&
-          x.kind !== 'plan' &&
-          x.kind !== 'checkpoint' &&
-          !open.some((p) => p.id === x.pid && p.events?.some((e) => e.scheduled && e.date === x.due)),
-      )
-      .map((x) => ({ ...x, id: x.key, slot: 'suggestion' })),
-  ].sort((a, b) => daysLeft(a.due) - daysLeft(b.due))
-  if (!dates.length) return null
-  return (
-    <section className="desk-section">
-      <HeadingRow title="期限と予定" count={dates.length} />
-      {dates.slice(0, 5).map((x) => (
-        <button
-          key={x.slot + x.id}
-          className="deadline-link"
-          onClick={() =>
-            x.slot === 'task'
-              ? s.open('tasks', x)
-              : x.slot === 'suggestion'
-                ? s.act(x, 'edit')
-                : s.visit(x.pid, x.slot)
-          }
-        >
-          <b>
-            {Number(x.due.slice(5, 7))}/{Number(x.due.slice(8))}
-          </b>
-          <span className="grow">{x.title}</span>
-          <small className={daysLeft(x.due) < 0 ? 'red' : ''}>{countdown(x.due)}</small>
-        </button>
-      ))}
-    </section>
-  )
-}
 export function Home({ s, weekPanel, budget, setBudget }) {
   const projects = highlightProjects(s.d, s.items, s.b.today)
   const first = !s.d.projects.length && !s.items.length
@@ -989,7 +1061,7 @@ export function Home({ s, weekPanel, budget, setBudget }) {
     weekday: 'long',
   })
   return (
-    <div className="desk-page">
+    <div className="desk-page today-page">
       <header className="desk-intro">
         <div>
           <small className="desk-date">{label}</small>
@@ -1012,6 +1084,14 @@ export function Home({ s, weekPanel, budget, setBudget }) {
         <FirstUse s={s} />
       ) : (
         <>
+          <Today
+            s={s}
+            budget={budget}
+            setBudget={setBudget}
+            paint={shade}
+            decisions={<Decisions s={s} />}
+          />
+          <NextTalk s={s} />
           <section>
             <HeadingRow title="研究フォルダ" count={s.d.projects.length}>
               <div className="row">
@@ -1039,10 +1119,9 @@ export function Home({ s, weekPanel, budget, setBudget }) {
               </div>
             )}
           </section>
-          <NextTalk s={s} />
           <div className="desk-columns">
             <div className="desk-stack">
-              <Agenda s={s} budget={budget} setBudget={setBudget} />
+              <Resumes s={s} projects={projects} />
               {!!s.d.tasks.length && (
                 <details className="week-view">
                   <summary>
@@ -1055,8 +1134,6 @@ export function Home({ s, weekPanel, budget, setBudget }) {
               )}
             </div>
             <aside className="desk-stack" aria-label="資料と期限">
-              <Upcoming s={s} />
-              <Deadlines s={s} />
               {s.d.reading?.some((i) => s.records.some((r) => r.id === i.record)) ? (
                 <Reopen s={s} />
               ) : (
@@ -1237,9 +1314,9 @@ function RelatedApps({ p }) {
   return (
     <div className="related-tools">
       {links.map(({ label, href }) => (
-        <a key={href} target="_blank" rel="noopener noreferrer" href={href}>
+        <ToolLink key={href} href={href}>
           {label} <ChevronRight size={14} />
-        </a>
+        </ToolLink>
       ))}
     </div>
   )
@@ -1352,14 +1429,27 @@ function Folder({ s, p }) {
     p.related?.length
   )
   return (
-    <div className="desk-page folder-view" style={{ '--ink': color[1], '--fold': color[2] }}>
+    <div
+      className={'desk-page folder-view' + (tab === 'work' ? ' at-bench' : '')}
+      style={{ '--ink': color[1], '--fold': color[2] }}
+    >
       <div className="between crumbs">
         <button
           className="text-skip"
-          onClick={() => (s.overview === 'updates' ? s.visit('', 'updates') : s.visit(''))}
+          onClick={() =>
+            tab === 'work' && s.deskRequest?.event
+              ? s.go('calendar')
+              : s.overview === 'updates'
+                ? s.visit('', 'updates')
+                : s.visit('')
+          }
         >
           <ArrowLeft size={15} />
-          {s.overview === 'updates' ? '研究の更新' : '研究フォルダ'}
+          {tab === 'work' && s.deskRequest?.event
+            ? '予定に戻る'
+            : s.overview === 'updates'
+              ? '研究の更新'
+              : '研究フォルダ'}
         </button>
         {!!p.group && (
           <button className="crumb-parent" onClick={() => s.browse(groupOf(p))}>
@@ -1408,12 +1498,14 @@ function Folder({ s, p }) {
         label="フォルダ内の表示"
         value={tab}
         set={(k) => {
+          if (k === 'work' && tab !== 'work') return s.bench(p.id)
           s.tab(k)
           s.filter('')
           s.setCollection('')
         }}
         items={[
           ['overview', '概要'],
+          ['work', '作業机'],
           ['goals', '目標と作業', tasks.length + s.items.filter((x) => x.pid === p.id).length],
           ...(s.b.cloud.linked ? [['updates', '更新', news.length]] : []),
           ['files', '資料', docs.length + dossierCount],
@@ -1422,6 +1514,15 @@ function Folder({ s, p }) {
           ['log', '履歴', logs.length],
         ]}
       />
+      {tab === 'work' && (
+        <Workbench
+          key={s.deskRequest?.key || p.id}
+          s={s}
+          p={p}
+          request={s.deskRequest?.pid === p.id ? s.deskRequest : {}}
+          tools={<RelatedApps p={p} />}
+        />
+      )}
       {tab === 'overview' && hasBrief && (
         <Brief
           s={s}
@@ -1497,6 +1598,9 @@ function Folder({ s, p }) {
       {tab === 'log' && (
         <section>
           <HeadingRow title="作業ログ">
+            <button className="text-skip" onClick={() => s.show({ type: 'report', pid: p.id })}>
+              進捗報告
+            </button>
             <Btn icon={Plus} variant="small" onClick={() => s.open('notes', {}, p.id)}>
               ログを残す
             </Btn>

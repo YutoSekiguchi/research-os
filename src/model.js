@@ -1,6 +1,8 @@
 import { localDay, daysLeft, uid } from './data.js'
 import { chapterMarkdown, shelfOf } from './research.js'
 import { validLibrary } from './library.js'
+import { validSessions } from './planner.js'
+import { draftMarkdown, validWriting } from './writing.js'
 export const phases = [
   '着想',
   '資料整理',
@@ -35,7 +37,9 @@ export const validate = (d) =>
           typeof x.id === 'string' &&
           typeof x.title === 'string' &&
           (k === 'projects'
-            ? Array.isArray(x.links) &&
+            ? validSessions(x.sessions) &&
+              validWriting(x.writing) &&
+              Array.isArray(x.links) &&
               x.links.every((l) => l && typeof l.label === 'string' && typeof l.url === 'string') &&
               phases.includes(x.phase)
             : d.projects.some((p) => p.id === x.pid)) &&
@@ -216,6 +220,26 @@ export function dossier(data, project) {
     project.phase + ' ・ ' + (project.venue || '投稿先未定') + ' ・ ' + (project.due || '締切未定'),
     project.goal,
     chapterMarkdown(data, project),
+    ...(project.sessions?.length
+      ? [
+          '## 作業枠',
+          ...project.sessions
+            .slice()
+            .sort((a, b) => (a.day + a.start).localeCompare(b.day + b.start))
+            .map(
+              (x) =>
+                '- ' +
+                x.day +
+                ' ' +
+                x.start +
+                '–' +
+                x.end +
+                ' ' +
+                x.title +
+                (x.detail ? '　' + x.detail : ''),
+            ),
+        ]
+      : []),
     '## 作業',
     ...data.tasks
       .filter(belongs)
@@ -252,6 +276,7 @@ export function dossier(data, project) {
           (x.versions[0].url || '第' + x.versions.length + '版'),
       ),
     ...project.links.map((l) => '- ' + l.label + ' ' + l.url),
+    ...(project.writing?.length ? ['## 作業机', ...project.writing.map(draftMarkdown)] : []),
   ].join('\n\n')
 }
 

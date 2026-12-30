@@ -1,0 +1,511 @@
+/* A working list and a dated index, then the folder shelf. */
+.desk-page.today-page {
+  gap: 22px;
+}
+.today-page .stream-strip {
+  margin-block: -5px 0;
+}
+.today-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(314px, 1fr);
+  gap: clamp(22px, 3.8vw, 56px);
+  align-items: start;
+}
+.today-heading,
+.today-heading h2,
+.today-heading h2 button,
+.now-options,
+.now-outcome,
+.now-meta,
+.next-picks button,
+.today-queue-bottom,
+.soon-series,
+.active-writing > button,
+.last-draft {
+  display: flex;
+  align-items: center;
+}
+.today-heading {
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+  min-height: 36px;
+}
+.today-heading h2 {
+  gap: 8px;
+  font-size: 17px;
+  font-weight: 675;
+  letter-spacing: -0.014em;
+}
+.today-heading h2 small {
+  font-size: 13px;
+  font-weight: 530;
+}
+.today-heading h2 button {
+  gap: 5px;
+}
+.today-heading h2 button:hover {
+  color: var(--accent);
+}
+.today-heading .switches button {
+  min-height: 24px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.top-work,
+.soon {
+  container: queue/inline-size;
+}
+.now-action,
+.now-empty {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  padding: 16px 19px 10px;
+}
+.now-empty {
+  display: grid;
+  gap: 15px;
+  padding-block: 24px;
+  color: var(--muted);
+}
+.now-meta {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted);
+  gap: 5px 14px;
+  flex-wrap: wrap;
+}
+.now-meta button {
+  color: var(--fg);
+  font-weight: 570;
+}
+.now-meta time {
+  margin-left: auto;
+}
+.now-action h3 {
+  margin: 10px 0 15px;
+  line-height: 1.52;
+  font-size: clamp(16px, 3.4cqi, 20px);
+  font-weight: 660;
+  letter-spacing: -0.02em;
+}
+.now-action h3 button {
+  text-align: left;
+  line-height: inherit;
+  text-wrap: pretty;
+}
+.now-action h3 button:hover {
+  color: var(--accent);
+}
+.now-action h3 svg {
+  margin-left: 7px;
+  color: var(--muted);
+  vertical-align: middle;
+}
+.now-action h3 button[aria-expanded='true'] svg,
+.today-queue-bottom [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.now-evidence {
+  border-left: 2px solid var(--line);
+  padding: 0 0 1px 12px;
+  margin: 0 0 14px;
+}
+.now-evidence p {
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  margin-bottom: 7px;
+}
+.now-outcome {
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  padding-top: 6px;
+}
+.now-outcome small {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+.now-options {
+  gap: 6px 14px;
+  flex-wrap: wrap;
+}
+.now-options .btn.small {
+  font-size: 13px;
+  min-height: 35px;
+}
+.now-options .btn.small + .btn.small {
+  margin-left: -6px;
+}
+.now-options .btn.begin {
+  color: var(--paper);
+  background: var(--fg);
+  border-color: var(--fg);
+  font-weight: 610;
+}
+.now-options .btn.begin span {
+  font-weight: 450;
+  font-size: 12px;
+  padding-left: 5px;
+}
+.now-options .btn.begin:hover {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: white;
+}
+.now-options .text-skip,
+.now-options .link {
+  font-size: 12.5px;
+  min-height: 32px;
+}
+.next-picks button {
+  text-align: left;
+  width: 100%;
+  gap: 13px;
+  font-weight: 510;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 3px;
+  line-height: 1.55;
+}
+.next-picks button i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.next-picks button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.next-picks small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  flex-shrink: 0;
+}
+.next-picks small + small {
+  min-width: 35px;
+}
+.next-picks svg,
+.soon-open svg,
+.last-draft svg:last-child,
+.active-writing > button > svg:last-child {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.next-picks button:hover,
+.soon-open:hover,
+.last-draft:hover,
+.active-writing > button:hover {
+  color: var(--accent);
+}
+.today-queue-bottom {
+  min-height: 34px;
+  gap: 6px 12px;
+}
+.today-queue-bottom button:last-child {
+  margin-left: auto;
+}
+.today-queue-bottom button,
+.soon .open-calendar {
+  font-size: 12px;
+  min-height: 34px;
+}
+.soon-list {
+  border-top: 1px solid var(--line);
+}
+.soon-day {
+  border-bottom: 1px solid var(--line);
+}
+.soon-open {
+  padding: 12px 2px;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 16px;
+  text-align: left;
+  gap: 11px;
+  align-items: center;
+  width: 100%;
+}
+.soon-open time,
+.soon-label {
+  display: grid;
+  gap: 1px;
+}
+.soon-open time {
+  position: relative;
+  line-height: 1.45;
+}
+.soon-open time::after {
+  content: '';
+  width: 2px;
+  height: 28px;
+  position: absolute;
+  right: 0;
+  top: 5px;
+  background: var(--date-ink);
+  border-radius: 2px;
+}
+.soon-open time b {
+  font-size: 16px;
+  font-weight: 645;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.soon-open time small {
+  font-size: 11.5px;
+}
+.soon-label > small {
+  font-size: 12px;
+}
+.soon-label > b,
+.soon-label > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.soon-label > b {
+  font-size: 14px;
+  font-weight: 625;
+}
+.soon-label em {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 500;
+  font-style: normal;
+  margin-left: 8px;
+}
+.soon-series {
+  padding: 0 0 10px 65px;
+  gap: 3px 12px;
+  flex-wrap: wrap;
+  margin-top: -9px;
+}
+.soon-series .text-skip {
+  color: var(--accent);
+  font-size: 12px;
+  min-height: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.soon-series small {
+  font-size: 11.5px;
+}
+.soon .open-calendar {
+  margin-left: auto;
+}
+.active-writing > button {
+  width: 100%;
+  gap: 15px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 2px;
+}
+.active-writing > button > svg:first-child,
+.last-draft svg:first-child {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.active-writing > button span {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+}
+.last-draft {
+  background: var(--soft);
+  font-size: 13px;
+  gap: 11px;
+  padding: 10px 15px;
+  text-align: left;
+  border-radius: 7px;
+  margin-bottom: -5px;
+}
+.last-draft span,
+.last-draft small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.last-draft b,
+.last-draft small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.last-draft b {
+  flex: 1;
+}
+.last-draft small {
+  max-width: 40%;
+}
+.today-page .next-talk {
+  margin-block: 0;
+}
+.today-page .talk-tools {
+  flex-wrap: wrap;
+}
+.today-page .next-talk .talk-tools .btn {
+  white-space: nowrap;
+}
+@container queue (max-width:490px) {
+  .now-action {
+    padding: 13px 14px 8px;
+  }
+  .now-options {
+    gap: 6px 10px;
+  }
+  .now-options .btn.small + .btn.small {
+    margin-left: -4px;
+  }
+  .now-options .btn.small {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .now-options :is(.link, .text-skip) {
+    font-size: 12px;
+  }
+  .now-options .btn.begin span {
+    font-size: 11.5px;
+    padding: 0;
+  }
+  .next-picks button {
+    font-size: 13px;
+    gap: 8px;
+  }
+  .now-meta {
+    gap: 5px 10px;
+  }
+  .now-meta .project-path {
+    max-width: 70%;
+  }
+  .now-action h3 {
+    font-size: 17px;
+  }
+  .soon-open {
+    padding: 10px 0;
+  }
+  .soon-label b {
+    font-size: 13px;
+  }
+  .now-outcome .signal-decisions {
+    gap: 10px;
+  }
+}
+@container queue (max-width:395px) {
+  .now-options .btn.small {
+    min-height: 38px;
+  }
+  .now-options .text-skip:last-child {
+    margin-left: auto;
+  }
+  .now-action .signal-decisions button {
+    min-height: 34px;
+  }
+  .now-options .link,
+  .now-options .text-skip {
+    min-height: 34px;
+  }
+  .now-meta:has(time) .project-path {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .now-action h3 {
+    margin: 7px 0 10px;
+  }
+  .now-outcome {
+    margin-top: 7px;
+  }
+  .now-meta {
+    font-size: 11.5px;
+  }
+  .today-heading h2 {
+    font-size: 16px;
+  }
+}
+@media (max-width: 1100px) and (min-width: 901px) {
+  .today-grid {
+    grid-template-columns: minmax(0, 1.3fr) minmax(265px, 1fr);
+    gap: 20px;
+  }
+  .today-page .next-talk .talk-tools {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 780px) {
+  .today-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .desk-page.today-page {
+    gap: 19px;
+  }
+  .last-draft small {
+    display: none;
+  }
+  .today-page .talk-tools .btn {
+    font-size: 12px;
+    padding-inline: 8px;
+  }
+  .today-page .talk-tools {
+    gap: 6px;
+  }
+  .today-page .talk-tools .btn svg {
+    width: 14px;
+  }
+}
+@media (max-width: 380px) {
+  .today-page .talk-tools .btn {
+    flex: 1 0 92px;
+  }
+  .today-page .today-heading .row {
+    gap: 6px;
+  }
+}
+.focusrow .grow > a {
+  margin-left: 10px;
+  font-size: 12px;
+}
+@media (max-width: 530px) {
+  .focusrow.panel {
+    padding: 11px 13px 8px;
+    margin-bottom: 10px;
+  }
+  .focusrow.stack,
+  .focusrow .between {
+    gap: 6px;
+  }
+  .focusrow .timer-count {
+    font-size: 18px;
+  }
+  .focusrow .grow > b {
+    font-size: 13px;
+  }
+  .focusrow .row .btn {
+    font-size: 12px;
+    min-height: 34px;
+    padding: 5px 10px;
+  }
+  .focusrow > small {
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .now-options .btn.small {
+    font-size: 12.5px;
+  }
+  .now-options .text-skip:last-child {
+    margin-left: 0;
+  }
+  .now-options:has(.link) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 2px 10px;
+  }
+  .now-options:has(.link) :is(.link, button) {
+    justify-content: center;
+    text-align: center;
+  }
+}
