@@ -51,6 +51,8 @@ import {
 } from './ResearchView'
 import { groupOf, highlightProjects, keyOf, resolveRef, shelfOf } from './research'
 import { isLocal } from './library'
+import { conferenceLabel } from './venues'
+import { VenueLabel } from './VenueLabel'
 
 export const palette = {
   copper: ['朱色', '#c3653d', '#e69871'],
@@ -543,6 +545,7 @@ function Folders({ s, rows, list = false }) {
   return (
     <div className={list ? 'file-table' : 'folders-shelf'}>
       {rows.map((p) => {
+        const venue = conferenceLabel(p.venue)
         const files = s.records.filter((r) => r.pid === p.id)
         const linked = s.live.filesFor(p.id).length
         const checks = s.items.filter((x) => x.pid === p.id).length
@@ -569,16 +572,21 @@ function Folders({ s, rows, list = false }) {
             onClick={() => s.visit(p.id)}
             style={{ '--ink': color[1], '--fold': color[2] }}
             aria-label={p.title + ' を開く'}
+            aria-description={venue || undefined}
           >
             <span className="folder-shadow" aria-hidden="true"></span>
             <span className="folder-tab" aria-hidden="true"></span>
             <span className="folder-front">
-              <span className="folder-code">
-                {list && <FolderOpen size={20} />}
-                {p.venue || p.phase}
+              <strong>
+                {p.short || p.title}
                 {p.pin && <Pin size={13} />}
-              </span>
-              <strong>{p.short || p.title}</strong>
+              </strong>
+              {(venue || list) && (
+                <span className="folder-code">
+                  {list && <FolderOpen size={20} />}
+                  <VenueLabel venue={p.venue} caption={venue} />
+                </span>
+              )}
               <span className="folder-stats">
                 {info.length
                   ? info.join('　')
@@ -1386,8 +1394,11 @@ function Folder({ s, p }) {
           <FolderOpen size={33} strokeWidth={1.55} />
           <div>
             <h1>{p.title}</h1>
-            <small>
-              {[p.role, p.venue, p.phase, p.due && dateText(p.due)].filter(Boolean).join('　')}
+            <small className="folder-meta">
+              {p.role && <span>{p.role}</span>}
+              <VenueLabel venue={p.venue} fallback={p.venue} />
+              {p.phase && <span>{p.phase}</span>}
+              {p.due && <span>{dateText(p.due)}</span>}
             </small>
           </div>
         </div>

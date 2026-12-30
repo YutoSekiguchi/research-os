@@ -1,6 +1,6 @@
-const files = ["assets/calendar-BC_wQzBN.js","assets/index-DzTq3e2r.css","assets/index-mkcpA3W-.js","assets/pdf-CSBJaSV9.js","assets/pdf.renderer.min-BblVeTCm.mjs","assets/pdf.renderer.min-DOpIcJ78.js","assets/pdf.worker.min-Bv8u2HKX.js","assets/pdf.worker.min-CIqJB0yW.mjs","assets/postal-mime-C8Kr6dB0.js","assets/reader-DRV-biwW.js","icon-192.png","icon-512.png","icon.svg","index.html","manifest.webmanifest","pdf-cmaps.zip","pdf-fonts.zip","pdf-images.zip","suite/art-research-os.svg","suite/dawn.svg","suite/paper-checker.svg","suite/paper-radar.svg","suite/pp-checker-replay.svg","suite/presentation-coach.svg","suite/project-dock.svg","suite/research-os.svg"]
-const entry = "assets/index-mkcpA3W-.js"
-const revision = "5bdf0a917e7c7e25efdd"
+const files = ["assets/calendar-DLXS0qe_.js","assets/index-CwjKZpZk.css","assets/index-DBZdRuvd.js","assets/pdf-CSBJaSV9.js","assets/pdf.renderer.min-BblVeTCm.mjs","assets/pdf.renderer.min-DOpIcJ78.js","assets/pdf.worker.min-Bv8u2HKX.js","assets/pdf.worker.min-CIqJB0yW.mjs","assets/postal-mime-C8Kr6dB0.js","assets/reader-BIpsoGJ2.js","icon-192.png","icon-512.png","icon.svg","index.html","manifest.webmanifest","pdf-cmaps.zip","pdf-fonts.zip","pdf-images.zip","suite/art-research-os.svg","suite/dawn.svg","suite/paper-checker.svg","suite/paper-radar.svg","suite/pp-checker-replay.svg","suite/presentation-coach.svg","suite/project-dock.svg","suite/research-os.svg"]
+const entry = "assets/index-DBZdRuvd.js"
+const revision = "7a74c86e8fd8c83256a4"
 // The build prepends the version and the exact public file list. Input files,
 // API responses, other apps, and IndexedDB content never enter this cache.
 const scope = self.registration.scope

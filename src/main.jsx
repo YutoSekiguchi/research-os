@@ -37,6 +37,7 @@ import {
 import './app.css'
 import { Home, Projects, Extras, DeskModals, useDesk, shade, AutomaticTasks } from './Studio'
 import { materialText, overviewText, highlightProjects } from './research'
+import { conferenceLabel } from './venues'
 import { matchOrCreate } from './intake'
 import { current, fileKinds, portable } from './library'
 import { pageFor } from './Materials'
@@ -1007,6 +1008,7 @@ function App() {
         icon={Folder}
         items={highlightProjects(d, desk.items, desk.b.today, active.length).map((p) => ({
           label: p.short || p.title,
+          detail: conferenceLabel(p.venue),
           action: () => desk.visit(p.id),
           selected: p.id === detail,
           color: markers.get(p.id),

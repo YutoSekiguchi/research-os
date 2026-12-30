@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { empty, validate, writeSession } from '../src/model.js'
+import { conferenceLabel } from '../src/venues.js'
 import { newFolder, guessProject, suggestionKey, takeAction, suggestedWork } from '../src/intake.js'
 import { addVersions, attachSeed, processFile, availableBytes } from '../src/library.js'
 import {
@@ -16,6 +17,40 @@ import {
   shelfOf,
   validBrief,
 } from '../src/research.js'
+
+test('folder captions distinguish meetings from notes, publication outlets and project metadata', () => {
+  for (const value of [
+    undefined,
+    null,
+    false,
+    '',
+    '　',
+    '打合せメモ',
+    'LMS',
+    'M2 → D1',
+    '学会誌',
+    '情報学会論文誌',
+    'Journal of Testing',
+    '未定',
+  ]) {
+    assert.equal(conferenceLabel(value), '')
+  }
+  assert.equal(conferenceLabel('数理研究会 · 文献紹介 · Journal of Testing'), '数理研究会')
+  assert.equal(conferenceLabel('UIST 2030 · 学会誌 · 実験ノート'), 'uist 2030')
+  assert.equal(conferenceLabel('HCI 研究会'), 'hci 研究会')
+  assert.equal(conferenceLabel('IUI'), 'iui')
+  assert.equal(conferenceLabel('IEEE VIS 2032 / ACM CHI 2033'), 'ieee vis 2032 · acm chi 2033')
+})
+
+test('folder captions preserve meeting numbers, combine repeats and skip paper numbers', () => {
+  const raw = ' ＡＢＣ １２・ １３ · UIST2031 · ABC 14・22番 · uist 2031 '
+  assert.equal(conferenceLabel(raw), 'abc 12・13・14 · uist 2031')
+  assert.equal(
+    conferenceLabel('CHI’31、国際会議・情報シンポジウム'),
+    'chi 31 · 国際会議 · 情報シンポジウム',
+  )
+  assert.equal(conferenceLabel('ABC 12・23番'), 'abc 12')
+})
 
 function catalog() {
   const source = { id: 'book', page: 2, label: '条件' }

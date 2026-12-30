@@ -36,6 +36,8 @@ import {
 import { MaterialShelf } from './Materials'
 import { orderedSchedule, compactDates, shelfRecords } from './live'
 import { UpdatesBrief } from './Updates'
+import { conferenceLabel } from './venues'
+import { VenueLabel } from './VenueLabel'
 import './research.css'
 
 export function Ref({ s, item, large = false }) {
@@ -130,6 +132,7 @@ function NotebookIcon({ color, size = 25 }) {
   )
 }
 function Tags({ s, p, paint }) {
+  const venue = conferenceLabel(p.venue)
   const count = s.records.filter((r) => r.pid === p.id).length + s.live.filesFor(p.id).length
   const tasks = s.d.tasks.filter((t) => t.pid === p.id && !t.done).length
   const color = paint(p, s.d.projects.indexOf(p))[1]
@@ -140,15 +143,19 @@ function Tags({ s, p, paint }) {
       data-destination={p.id}
       onClick={() => s.visit(p.id)}
       aria-label={p.title + ' を開く'}
+      aria-description={venue || undefined}
       style={{ '--ink': color }}
     >
       <NotebookIcon color={color} />
       <span className="index-core">
-        <strong>
-          {p.title}
-          {p.pin && <Pin size={13} />}
-        </strong>
-        <small>{p.summary || p.question || p.goal || p.venue || p.phase}</small>
+        <span className="index-label">
+          <strong>
+            {p.title}
+            {p.pin && <Pin size={13} />}
+          </strong>
+          <VenueLabel venue={p.venue} caption={venue} />
+        </span>
+        <small>{p.summary || p.question || p.goal || (!venue && p.venue) || p.phase}</small>
       </span>
       <span className="index-role">
         {p.role || p.phase}
@@ -404,7 +411,7 @@ function Neighbours({ s, p, paint }) {
           <NotebookIcon color={paint(x)[1]} size={18} />
           <span>
             {x.title}
-            <small>{x.venue || x.role}</small>
+            <VenueLabel venue={x.venue} fallback={<small>{x.role || x.phase}</small>} />
           </span>
           <ChevronRight size={14} />
         </button>

@@ -19,6 +19,8 @@ import { Btn, Link, SearchBox } from './ui'
 import { StreamControls } from './Cloud'
 import { dateText } from './data.js'
 import { keyOf } from './research.js'
+import { conferenceLabel } from './venues'
+import { VenueLabel } from './VenueLabel'
 import { changeRule, compactDates, labels, overviewOf, roles, stamp, withLocal } from './live.js'
 
 function SourceLink({ s, row, children }) {
@@ -315,7 +317,12 @@ function TopicIndex({ s, ctx, change, rows, projects, pid }) {
         {projects.map((p) => {
           const dates = rows.dates.filter((r) => r.projects.some((x) => x.id === p.id))
           return (
-            <button key={p.id} title={p.title} aria-pressed={p.id === pid} onClick={() => pick(p.id)}>
+            <button
+              key={p.id}
+              title={[p.title, conferenceLabel(p.venue)].filter(Boolean).join('　')}
+              aria-pressed={p.id === pid}
+              onClick={() => pick(p.id)}
+            >
               <Folder size={15} />
               <span>{p.short || p.title}</span>
               {!!dates.length && (
@@ -393,7 +400,10 @@ export function Updates({ s, folder }) {
       {p && !folder && (
         <div className="stream-heading">
           <div>
-            <small>{[p.role, p.venue].filter(Boolean).join('　')}</small>
+            <small className="folder-meta">
+              {p.role && <span>{p.role}</span>}
+              <VenueLabel venue={p.venue} fallback={p.venue} />
+            </small>
             <h2>{p.short || p.title}</h2>
           </div>
           <Btn icon={FolderOpen} variant="small ghost" onClick={() => s.visit(pid)}>

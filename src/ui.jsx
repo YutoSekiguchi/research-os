@@ -109,6 +109,7 @@ export function Shortcuts({ title, items, icon: Icon, more }) {
           className={'shortcut' + (selected ? ' current' : '')}
           title={[label, detail].filter(Boolean).join(' ・ ')}
           aria-label={title + 'から「' + label + '」を開く'}
+          aria-description={detail || undefined}
           onClick={action}
         >
           {img ? (

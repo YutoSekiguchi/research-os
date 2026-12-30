@@ -139,7 +139,7 @@
 }
 .index-line {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 87px 56px 16px;
+  grid-template-columns: auto minmax(0, 1fr) 87px minmax(70px, max-content) 16px;
   gap: 16px;
   width: 100%;
   text-align: left;
@@ -158,6 +158,35 @@
 }
 .folio-face {
   fill: color-mix(in srgb, var(--ink) 31%, var(--paper));
+}
+.index-label,
+.folder-name .folder-meta,
+.stream-heading .folder-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.venue-caption,
+.rail-links .shortcut > small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 420;
+  line-height: 1.45;
+  letter-spacing: 0.018em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.venue-caption > span {
+  display: inline-block;
+  max-width: 100%;
+}
+.index-label .venue-caption {
+  color: color-mix(in srgb, var(--muted) 95%, var(--bg));
+}
+.neighbour .venue-caption {
+  display: block;
+  margin-top: 3px;
 }
 .index-core strong {
   font-size: 15px;
@@ -188,6 +217,7 @@
 .index-size {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .crumb-parent {
   padding: 7px 0;
@@ -643,7 +673,7 @@
 @media (max-width: 1140px) {
   .index-line {
     gap: 10px;
-    grid-template-columns: auto minmax(0, 1fr) 60px 47px 15px;
+    grid-template-columns: auto minmax(0, 1fr) 73px minmax(62px, max-content) 15px;
   }
   .atlas-layout {
     gap: 20px;
@@ -708,7 +738,7 @@
     min-height: 35px;
   }
   .index-line {
-    grid-template-columns: 25px minmax(0, 1fr) 43px;
+    grid-template-columns: 25px minmax(0, 1fr) minmax(43px, max-content);
     gap: 4px 10px;
     padding: 12px 1px;
   }
@@ -721,6 +751,12 @@
   .index-core {
     grid-column: 2/3;
   }
+  .index-label {
+    gap: 1px 9px;
+  }
+  .index-label .venue-caption {
+    flex-basis: 100%;
+  }
   .index-core strong {
     font-size: 14px;
     line-height: 1.62;
@@ -731,9 +767,6 @@
   .index-size {
     grid-column: 3;
     grid-row: 1;
-  }
-  .index-size small {
-    white-space: nowrap;
   }
   .index-role {
     grid-column: 2;
