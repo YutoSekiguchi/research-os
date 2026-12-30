@@ -57,6 +57,9 @@ export async function mac(path, body) {
     fetch('/private/' + path, {
       cache: 'no-store',
       mode: 'same-origin',
+      // Keep a same-origin POST's Origin intact on WebKit. External
+      // navigation and cross-origin referrers remain disabled.
+      referrerPolicy: 'same-origin',
       redirect: 'error',
       credentials: 'omit',
       headers: {

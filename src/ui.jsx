@@ -849,6 +849,50 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
       localStorage.setItem(cfg.name + ':theme', theme)
     } catch {}
   }, [theme])
+  // An insert is computed against the latest committed copy. The original
+  // draft stays open on error. Edits and deletes still use the revision guard.
+  async function insert(make) {
+    await serial.current
+    const active = current.current
+    if (!active || active.session !== store?.session || locked)
+      throw Error('保存先が変わりました。入力内容を控え、保存先を確認してください。')
+    let base = active.data
+    let revision = old.current
+    if (active.slot !== 'memory') {
+      if (dead.current || pending.current) throw Error('前の記録の保存状態を確認してください。')
+      let check = Boolean(peer)
+      try {
+        const other = localStorage.getItem(cfg.name + ':revision:' + active.slot)
+        check = check || !!(other && other !== revision)
+      } catch {
+        check = true
+      }
+      if (check) {
+        const row = await readSlot(active.slot)
+        if ((row?.id || '') !== revision) {
+          if (!row?.data || row.cipher || active.secret || !validate(row.data))
+            throw Error(
+              '別のタブで保存先が削除またはロックされました。入力内容を控え、開き直してください。',
+            )
+          base = row.data
+          revision = row.id
+        }
+      }
+    }
+    if (current.current !== active || pending.current)
+      throw Error('保存中の変更があります。もう一度お試しください。')
+    const result = make(base)
+    if (!result?.data || !validate(result.data)) throw Error('追加する内容を確認してください。')
+    if (active.data !== base) {
+      old.current = revision
+      current.current = { ...active, data: base }
+      setStore(current.current)
+      setLastUndo(null)
+      peerSet('')
+    }
+    set(result.data)
+    return result
+  }
   function set(next, undo = true) {
     const prev = current.current
     if (!prev || store?.session !== prev.session) return
@@ -1025,6 +1069,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy, por
         host,
         data: store?.data,
         set,
+        insert,
         notify,
         fail,
         mode: store?.slot,

@@ -143,6 +143,11 @@ test('Mac catalog requires a same-origin session. Requests cannot choose arbitra
   assert.match(home.headers['Cache-Control'], /no-store/)
   const token = home.data.match(/name="research-session" content="([0-9a-f]+)"/)[1]
   const headers = { 'x-research-session': token }
+  // Reject origins from opaque documents, even with a session header.
+  assert.equal(
+    (await request('/private/refresh', { ...headers, origin: 'null' }, { kind: 'calendar' })).status,
+    403,
+  )
   const catalog = '/private/catalog'
   assert.equal((await request(catalog)).status, 403)
   assert.equal((await request(catalog, { ...headers, origin: 'https://example.org' })).status, 403)

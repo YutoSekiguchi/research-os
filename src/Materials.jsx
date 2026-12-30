@@ -256,7 +256,7 @@ export function Upload({
   dropOnly = false,
   override = '',
 }) {
-  const { set, notify } = useApp()
+  const { insert, notify } = useApp()
   const [progress, progressSet] = useState('')
   return (
     <>
@@ -285,10 +285,11 @@ export function Upload({
                 throw Error(name + '　' + e.message)
               }
             }
-            let result
-            set((prev) => {
-              result = importFiles(prev, versions, { pid: destination || pid, recordId })
-              return result.data
+            const result = await insert((prev) => {
+              const target = destination || pid
+              if (target && !prev.projects.some((p) => p.id === target))
+                throw Error('追加先が削除されました。フォルダを選び直してください。')
+              return importFiles(prev, versions, { pid: target, recordId })
             })
             if (!result) return
             const { data, added, updated, duplicates } = result
@@ -320,7 +321,7 @@ export function Upload({
   )
 }
 export function Capture({ initial, close, after }) {
-  const { data: d, set, notify } = useApp()
+  const { data: d, insert, notify } = useApp()
   const initialText = initial.text || ''
   const [text, type] = useState(initialText)
   const [selected, pick] = useState(initial.pid || '')
@@ -354,7 +355,7 @@ export function Capture({ initial, close, after }) {
       dirty={!!(text.trim() || url || title || folder)}
       close={close}
       save={direct ? '登録' : '保存'}
-      submit={(fd) => {
+      submit={async () => {
         const v = direct
           ? linkVersion(url, title, category)
           : noteVersion(required(text), kind, anchor, title)
@@ -364,11 +365,14 @@ export function Capture({ initial, close, after }) {
           if (!u) throw Error('元のリンクは http または https のURLで入力してください。')
           v.url = u
         }
-        const result = addVersions(d, [v], {
-          pid: manual ? '' : target,
-          folder: manual ? required(folder) : '',
+        const result = await insert((latest) => {
+          if (!manual && target && !latest.projects.some((p) => p.id === target))
+            throw Error('追加先のフォルダが削除されました。フォルダを選び直してください。')
+          return addVersions(latest, [v], {
+            pid: manual ? '' : target,
+            folder: manual ? required(folder) : '',
+          })
         })
-        set(result.data)
         close()
         notify(
           result.duplicates

@@ -12,7 +12,7 @@ const sections = [
   ['data', '集計データ'],
 ]
 export function FolderImport({ s, entry, close }) {
-  const { data: d, set, notify } = useApp()
+  const { data: d, insert, notify } = useApp()
   const [files, selected] = useState(entry.files || [])
   const plan = useMemo(() => folderPlan(files), [files])
   const [mode, sort] = useState(
@@ -87,10 +87,12 @@ export function FolderImport({ s, entry, close }) {
             version.path = row.path
             items.push({ version, target: resolveTarget(d.projects, row, mode, pid) })
           }
-          let result
-          set((prev) => {
-            result = groupImport(prev, items)
-            return result.data
+          const result = await insert((prev) => {
+            if (
+              items.some(({ target }) => target.pid && !prev.projects.some((p) => p.id === target.pid))
+            )
+              throw Error('追加先が削除されました。フォルダを選び直してください。')
+            return groupImport(prev, items)
           })
           close()
           if (!result) return

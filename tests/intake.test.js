@@ -173,3 +173,29 @@ test('open reviews are actionable and completed or archived projects are quiet',
   d.projects[0].phase = '完了'
   assert.deepEqual(suggestedWork(d, [], anchor), [])
 })
+
+test('recurrent seminars show only the nearest occurrence, defer across midnight, and return after completion', () => {
+  const d = workspace()
+  const series = ['2025-01-14', '2025-01-07', '2024-12-24'].map((day) => ({
+    kind: 'calendar',
+    key: 's-' + day,
+    pid: d.projects[0].id,
+    title: '準備する 研究ゼミ',
+    due: day,
+    until: day,
+  }))
+  const rows = suggestedWork(d, series, anchor)
+  assert.deepEqual(
+    rows.map((x) => x.due),
+    ['2025-01-07'],
+  )
+  const tomorrow = takeAction(d, rows[0], 'later', now)
+  assert.deepEqual(suggestedWork(tomorrow, series, anchor), [])
+  assert.equal(suggestedWork(tomorrow, series, '2025-01-01')[0].due, '2025-01-07')
+  const finished = takeAction(d, rows[0], 'finish', now)
+  assert.deepEqual(
+    suggestedWork(finished, series, anchor).map((x) => x.due),
+    ['2025-01-14'],
+  )
+  assert.equal(suggestedWork(finished, series, '2025-01-15').length, 0)
+})

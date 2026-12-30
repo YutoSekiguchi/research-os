@@ -177,7 +177,7 @@ const switches = [
     'github',
     'GitHub の担当 Issue',
     GitBranch,
-    'このMacで gh にサインイン中のアカウントの担当分を確認します。',
+    'このMacの gh で、担当中の未完了Issueのうち直近100日に更新されたものを確認します。',
   ],
   ['slack', 'Slack', Slack, '自分宛てのメッセージを検索します。Slack のユーザートークンが必要です。'],
   [

@@ -444,7 +444,10 @@ export function suggestedWork(d, external = [], today = localDay()) {
   const open = d.projects.filter((p) => p.phase !== '完了')
   const byId = new Map(d.projects.map((p) => [p.id, p]))
   const hidden = new Set((d.rules || []).filter((r) => !r.until || r.until > today).map((r) => r.key))
-  const direct = new Set(d.tasks.flatMap((t) => [t.sourceKey || '', 't:' + t.pid + ':' + norm(t.title)]))
+  const recordKey = (pid, title, day) => JSON.stringify([pid, norm(title), validDay(day) ? day : ''])
+  const direct = new Set(d.tasks.flatMap((t) => [t.sourceKey || '', recordKey(t.pid, t.title, t.due)]))
+  const deferred = new Set((d.rules || []).filter((r) => r.until && r.until > today).map((r) => r.key))
+  const appointments = []
   const rows = [],
     seen = new Set()
   const collect = (item) => {
@@ -452,8 +455,17 @@ export function suggestedWork(d, external = [], today = localDay()) {
     if (!item.title || (pid && (!byId.has(pid) || byId.get(pid).phase === '完了'))) return false
     const kind = item.kind || 'file'
     const key = item.key || suggestionKey(kind, item.record || pid, item.title)
-    const token = 't:' + pid + ':' + norm(item.title)
-    if (seen.has(token) || seen.has(key) || direct.has(key) || direct.has(token) || hidden.has(key))
+    // One upcoming instance of a series is enough. A completed session
+    // covers only that date, so next week's preparation can still surface.
+    const token = recordKey(pid, item.title, '')
+    if (kind === 'calendar' && deferred.has(key)) seen.add(token)
+    if (
+      seen.has(token) ||
+      seen.has(key) ||
+      direct.has(key) ||
+      direct.has(recordKey(pid, item.title, item.due)) ||
+      hidden.has(key)
+    )
       return false
     if (!validDay(item.due)) item = { ...item, due: '' }
     rows.push({ ...item, kind, key, pid, minutes: item.minutes || 25 })
@@ -490,7 +502,8 @@ export function suggestedWork(d, external = [], today = localDay()) {
     const v = r.versions[0]
     for (const it of v.signals || []) {
       if (it.until && it.until < today) continue
-      collect({
+      const take = it.kind === 'calendar' ? (item) => appointments.push(item) : collect
+      take({
         ...it,
         key: suggestionKey(it.kind, r.id, it.origin || it.title),
         pid: r.pid,
@@ -500,7 +513,13 @@ export function suggestedWork(d, external = [], today = localDay()) {
       })
     }
   }
-  for (const it of external) if (!it.until || it.until >= today) collect(it)
+  for (const it of external) {
+    if (it.until && it.until < today) continue
+    if (it.kind === 'calendar') appointments.push(it)
+    else collect(it)
+  }
+  appointments.sort((a, b) => String(a.due).localeCompare(String(b.due)))
+  for (const item of appointments) collect(item)
   for (const p of open) {
     for (const m of p.milestones || [])
       if (!milestoneDone(d, m))
