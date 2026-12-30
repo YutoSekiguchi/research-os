@@ -16,7 +16,7 @@ import { Btn, Switches, Link } from './ui'
 import { upcoming } from './model.js'
 import { recentWriting } from './writing.js'
 import { SessionEditor } from './Planner.jsx'
-import { hasDueDate } from './planner.js'
+import { filterPlan } from './planner.js'
 import { dateText, daysLeft, safeURL } from './data.js'
 import { sourceLabel } from './intake.js'
 import { stamp } from './live.js'
@@ -267,11 +267,10 @@ function groupedDates(dates) {
 function Soon({ s }) {
   const [scope, select] = useState('all')
   const future = s.dates.filter((x) => !x.done && (x.endDay || x.day) >= s.b.today)
-  const filtered = future.filter(
-    (x) =>
-      scope === 'all' ||
-      (scope === 'deadline' ? hasDueDate(x) : x.projects.some((p) => p.role === '共著')),
-  )
+  const filtered = filterPlan(future, {
+    role: scope === 'coauthor' ? scope : 'all',
+    group: scope === 'deadline' ? scope : '',
+  })
   const items = groupedDates(filtered)
   const first = items[0]?.first
   const jump = (row) =>

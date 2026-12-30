@@ -3,6 +3,7 @@ import { inRole } from './live.js'
 import { addDays } from './planner.js'
 import { conferenceLabel } from './venues.js'
 import { duration } from './model.js'
+import { meetingSheet } from './writing.js'
 
 const singleLine = (value) =>
   String(value || '')
@@ -29,6 +30,11 @@ export function projectActivity({ d, live, dates, items, b }, days = 7) {
     .map((p) => {
       const byId = (x) => x.pid === p.id
       const writes = (p.writing || []).filter((x) => recent(x.updated))
+      const decisions = writes.flatMap((x) => {
+        if (x.type !== 'meeting') return []
+        const value = meetingSheet(x.body)?.decisions.trim()
+        return value ? [singleLine(x.title || '会議メモ') + '　' + singleLine(value)] : []
+      })
       const logs = d.notes.filter((x) => byId(x) && recent(x.at))
       const tasks = d.tasks.filter((x) => byId(x) && !x.done)
       const checks = items.filter(byId)
@@ -45,7 +51,20 @@ export function projectActivity({ d, live, dates, items, b }, days = 7) {
         (tasks.length + checks.length + reviews.length) * 100 +
         upcoming.length * 10 +
         updates.length
-      return { p, logs, writes, tasks, checks, reviews, updates, events, upcoming, seconds, score }
+      return {
+        p,
+        logs,
+        writes,
+        decisions,
+        tasks,
+        checks,
+        reviews,
+        updates,
+        events,
+        upcoming,
+        seconds,
+        score,
+      }
     })
     .sort((a, b) => b.score - a.score)
   return { from, to: b.today, until, rows, planned }
@@ -65,7 +84,14 @@ export function hasReport(x, { showChecks = false, showCounts = true, goals = fa
 }
 export function roundup(
   activity,
-  { role = 'all', ids, showChecks = false, showCounts = true, goals = false } = {},
+  {
+    role = 'all',
+    ids,
+    showChecks = false,
+    showCounts = true,
+    showDecisions = false,
+    goals = false,
+  } = {},
 ) {
   const { from, to, rows, planned } = activity
   const kept = rows.filter(
@@ -124,6 +150,7 @@ export function roundup(
       '編集した文書',
       x.writes.map((e) => localDay(0, e.updated) + '　' + singleLine(e.title || '無題')),
     )
+    if (showDecisions) header('会議で決まったこと', x.decisions)
     header(
       '未完了の作業',
       x.tasks.map((t) => singleLine(t.title) + (t.due ? '　' + t.due : '')),

@@ -1,6 +1,7 @@
-import { useState, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState, useMemo, useRef } from 'react'
 import {
   ArrowRight,
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -18,6 +19,8 @@ import { Btn, Dialog, Field, Link, Switches } from './ui'
 import { countdown, dateText, download, safeURL } from './data'
 import { labels, inRole, roles, sourceTime } from './live'
 import { validDay } from './intake'
+import { meetingDraft } from './writing.js'
+import { PresentationActions } from './ResearchView'
 import {
   addDays,
   calendarDays,
@@ -258,6 +261,12 @@ export function SessionEditor({ s, request, close, saved }) {
 
 function CalendarGrid({ s, rows, days, day, select, week, month }) {
   const ref = useRef(null)
+  const keyboardDay = useRef('')
+  useLayoutEffect(() => {
+    if (keyboardDay.current !== day) return
+    keyboardDay.current = ''
+    ref.current?.querySelector('[data-day="' + day + '"]')?.focus()
+  }, [day])
   const buttons = useMemo(
     () => days.map((d) => ({ d, entries: rows.filter((x) => selectedDate(x, d)) })),
     [days, rows],
@@ -268,8 +277,8 @@ function CalendarGrid({ s, rows, days, day, select, week, month }) {
     if (!shift) return
     e.preventDefault()
     const next = addDays(d, shift)
-    select(next)
-    requestAnimationFrame(() => ref.current?.querySelector('[data-day="' + next + '"]')?.focus())
+    keyboardDay.current = next
+    select(next, '', false)
   }
   return (
     <div
@@ -368,6 +377,10 @@ function DayRow({ s, row: x, edit, day, scope, pid, target }) {
   const current = projects[0]
   const all = more || projects.length < 2
   const record = x.record && s.records.find((r) => r.id === x.record)
+  const deskLabel = (p) =>
+    x.kind !== 'event' ? '作業机' : meetingDraft(p, x) ? 'メモの続き' : '会議メモ'
+  const rehearsal =
+    x.kind === 'event' && /発表\s*練習|リハーサル|リハ\b|rehearsal|practice\s+talk/i.test(x.title)
   return (
     <article className={'day-detail' + (target === x.id ? ' highlighted' : '')} data-tone={tone(x)}>
       <header>
@@ -418,12 +431,23 @@ function DayRow({ s, row: x, edit, day, scope, pid, target }) {
             </button>
             <button
               className="text-skip"
-              onClick={() => s.bench(p.id, { event: x, day })}
-              aria-label={labelOf(p) + 'の作業机'}
+              onClick={() => {
+                const item = x.work.map(actionOf).find((w) => w.pid === p.id)
+                const origin =
+                  x.kind === 'event'
+                    ? { event: x }
+                    : {
+                        docId: item?.draftId || item?.fromDraft,
+                        record: x.record || item?.record || item?.fromRecord,
+                      }
+                s.bench(p.id, { ...origin, day, fromPlan: true })
+              }}
+              aria-label={labelOf(p) + 'の' + deskLabel(p)}
             >
               <NotebookPen size={14} />
-              作業机
+              {deskLabel(p)}
             </button>
+            {rehearsal && p.coach && <PresentationActions s={s} p={p} className="plan-deck" />}
           </div>
         ))}
         {projects.length > 1 && (
@@ -493,13 +517,25 @@ export function Planner({ s }) {
   const search = (text) => update({ text, id: '' })
   const [editing, edit] = useState(null)
   const detail = useRef(null)
+  const grid = useRef(null)
+  const revealDay = () => {
+    if (detail.current?.parentElement?.clientWidth <= 845) {
+      detail.current.scrollIntoView({ block: 'start' })
+      detail.current.querySelector('h2')?.focus({ preventScroll: true })
+    }
+  }
+  const jump = s.plan?.jump
+  useEffect(() => {
+    if (!jump) return
+    const frame = requestAnimationFrame(revealDay)
+    return () => cancelAnimationFrame(frame)
+  }, [jump])
   const day = s.plan?.day || today
   const pid = s.plan?.pid || ''
   const target = s.plan?.id || ''
   const choose = (d, id = '', reveal = true) => {
-    update({ day: d, pid, id })
-    if (reveal && detail.current?.parentElement?.clientWidth <= 845)
-      requestAnimationFrame(() => detail.current?.scrollIntoView({ block: 'start' }))
+    update({ day: d, pid, id, jump: '' })
+    if (reveal) requestAnimationFrame(revealDay)
   }
   const shift = (n) => choose(mode === 'week' ? addDays(day, n * 7) : offsetMonth(day, n), '', false)
   const days = useMemo(() => calendarDays(day, mode === 'week'), [day, mode])
@@ -543,13 +579,20 @@ export function Planner({ s }) {
             icon={Download}
             disabled={!visible.length}
             title="表示期間の予定をカレンダー用ファイルに保存"
-            onClick={() =>
-              download(
-                'Research-OS-' + (mode === 'week' ? days[0] : day.slice(0, 7)) + '.ics',
-                exportSchedule(visible),
-                'text/calendar;charset=utf-8',
-              )
-            }
+            onClick={async () => {
+              try {
+                download(
+                  'Research-OS-' + (mode === 'week' ? days[0] : day.slice(0, 7)) + '.ics',
+                  await exportSchedule(visible),
+                  'text/calendar;charset=utf-8',
+                )
+              } catch {
+                s.notify(
+                  '予定を書き出せませんでした。ブラウザでダウンロードが許可されているか確認してください。',
+                  true,
+                )
+              }
+            }}
           >
             .ics
           </Btn>
@@ -597,7 +640,7 @@ export function Planner({ s }) {
         </label>
       </div>
       <div className="plan-split">
-        <section className="plan-main" aria-label="予定表">
+        <section className="plan-main" aria-label="予定表" ref={grid}>
           <header className="plan-controls">
             <div className="row tight">
               <Btn
@@ -606,7 +649,9 @@ export function Planner({ s }) {
                 aria-label={mode === 'week' ? '前週' : '前月'}
                 onClick={() => shift(-1)}
               />
-              <h2 aria-live="polite">{title}</h2>
+              <h2 aria-live="polite" tabIndex={-1}>
+                {title}
+              </h2>
               <Btn
                 variant="icon ghost"
                 icon={ChevronRight}
@@ -675,9 +720,25 @@ export function Planner({ s }) {
               <small>
                 {day === today ? '今日' : day > today ? countdown(day) : day.slice(0, 4) + '年'}
               </small>
-              <h2>{dateText(day)}</h2>
+              <h2 tabIndex={-1}>{dateText(day)}</h2>
             </div>
-            <Btn icon={Plus} variant="icon" aria-label="この日に作業枠を作る" onClick={reserve} />
+            <div className="row">
+              <button
+                type="button"
+                className="text-skip back-to-grid"
+                onClick={() => {
+                  grid.current.scrollIntoView({ block: 'start' })
+                  const selected =
+                    grid.current.querySelector('.day-cell[aria-pressed="true"]') ||
+                    grid.current.querySelector('h2')
+                  selected?.focus({ preventScroll: true })
+                }}
+              >
+                <ArrowUp size={14} />
+                {mode === 'list' ? '一覧へ' : '予定表へ'}
+              </button>
+              <Btn icon={Plus} variant="icon" aria-label="この日に作業枠を作る" onClick={reserve} />
+            </div>
           </div>
           {entries.map((x) => (
             <DayRow

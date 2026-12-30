@@ -10,8 +10,13 @@ import {
   draftMarkdown,
   freezeDraft,
   insertAt,
+  meetingBody,
+  meetingDraft,
+  meetingKey,
+  meetingSheet,
   newDraft,
   nextSteps,
+  previousDecisions,
   putDraft,
   removeDraft,
   restoreDraft,
@@ -37,6 +42,95 @@ const s = {
   b: { today: '2031-02-07' },
 }
 const draft = newDraft(s, project)
+test('meeting notes reopen by occurrence within the same project after a time change', () => {
+  const event = {
+    id: 'meet-a',
+    kind: 'event',
+    source: 'calendar',
+    title: '検討会',
+    day: '2031-02-10',
+    time: '10:00–11:00',
+    projects: [project, other],
+  }
+  const doc = newDraft({ ...s, dates: [event] }, project, 'meeting', { event, day: event.day })
+  assert.ok(doc.body.startsWith('## 相談したいこと'))
+  const sheet = meetingSheet(doc.body)
+  assert.ok(sheet.context.includes(event.title) && sheet.context.includes(event.day))
+  assert.ok(sheet.context.includes(project.title) && !sheet.context.includes(other.title))
+  assert.equal(nextSteps(doc.body).length, 0)
+  const data = putDraft(d, project.id, { ...doc, body: '決定事項を記録' })
+  const moved = { ...event, day: '2031-02-11', time: '11:00–12:00' }
+  const reopened = meetingDraft(data.projects[0], moved)
+  assert.equal(reopened.id, doc.id)
+  assert.equal(reopened.body, '決定事項を記録')
+  assert.equal(meetingDraft(data.projects[1], event), undefined)
+  assert.equal(meetingDraft(data.projects[0], { ...event, id: 'meet-b' }), undefined)
+  assert.equal(meetingKey({ ...event, kind: 'task' }), '')
+  assert.ok(validate(data))
+  assert.equal(validWriting([{ ...doc, meeting: ['wrong'] }]), false)
+})
+test('meeting input keeps multiline text and turns each nonempty action into a single suggestion', () => {
+  const sheet = {
+    topics: '次の測定方法\n\n## 参考にする条件',
+    decisions: '一件目\n二件目\n',
+    actions: '明日までに図を修正する\n\n結果を整理する\n結果を整理する\n',
+    context: '## 目標\n記録\n\n## 今後の予定\n- 確認',
+  }
+  const body = meetingBody(sheet)
+  assert.deepEqual(meetingSheet(body), sheet)
+  assert.equal(meetingBody(meetingSheet(body)), body)
+  const next = nextSteps(body, [], '2031-02-07')
+  assert.equal(next.length, 2)
+  assert.equal(next[0].due, '2031-02-08')
+  assert.equal(meetingSheet(body.replace('- [ ] 明日', '- [x] 明日')), null)
+  assert.equal(meetingSheet(body.replace('## 決まったこと', '## 独自の見出し')), null)
+  assert.equal(meetingSheet(body.replace('## 相談したいこと', '本文\n## 相談したいこと')), null)
+  assert.equal(meetingBody(meetingSheet(meetingBody({}))), meetingBody({}))
+  assert.deepEqual(
+    nextSteps(
+      meetingBody({
+        topics: 'TODO: 過去の記述',
+        decisions: '宿題：取り消し',
+        actions: '- [x] 済んだもの',
+      }),
+    ),
+    [],
+  )
+})
+test('the most recent earlier decision stays in the right meeting and out of the new export', () => {
+  const event = {
+    id: 'now',
+    kind: 'event',
+    source: 'calendar',
+    day: '2031-02-10',
+    time: '13:00–14:00',
+    title: '検討会',
+    projects: [project, other],
+  }
+  const earlier = { ...event, id: 'prev', time: '12:00–12:30' }
+  const later = { ...event, id: 'future', day: '2031-02-11' }
+  const older = { ...event, id: 'older', day: '2031-02-08' }
+  const dates = [later, event, earlier, older]
+  let data = d
+  for (const row of dates) {
+    const doc = newDraft(s, project, 'meeting', { event: row, day: row.day })
+    data = putDraft(data, project.id, { ...doc, body: meetingBody({ decisions: '決定 ' + row.id }) })
+  }
+  const p = data.projects[0]
+  assert.equal(previousDecisions(p, event, dates).decisions, '決定 prev')
+  assert.equal(previousDecisions(p, event, dates.toReversed()).decisions, '決定 prev')
+  assert.equal(previousDecisions(other, event, dates), null)
+  assert.equal(previousDecisions(p, { ...event, title: '異なる検討会' }, dates), null)
+  assert.equal(previousDecisions(p, event, [{ ...earlier, projects: [other] }]), null)
+  assert.equal(previousDecisions(p, older, dates), null)
+  assert.ok(!draftMarkdown(meetingDraft(p, event)).includes('決定 prev'))
+})
+test('folder event identity follows schedule information even when source order changes', () => {
+  const event = { id: 'date/a/2', source: 'folder', kind: 'event', day: '2031-02-11', title: '議論' }
+  assert.equal(meetingKey(event), meetingKey({ ...event, id: 'date/a/4' }))
+  assert.notEqual(meetingKey(event), meetingKey({ ...event, title: '別件' }))
+  assert.notEqual(meetingKey(event), meetingKey({ ...event, day: '2031-02-12' }))
+})
 test('generated briefs use scoped facts and do not create new work on save', () => {
   assert.ok(draft.body.includes('対象の問い') && draft.body.includes('達成目標'))
   assert.ok(!draft.body.includes('含めない'))

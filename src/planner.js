@@ -188,9 +188,20 @@ export function planningRows(data, live) {
 
 export const hasDueDate = (row) => !row.optional && ['task', 'goal', 'deadline'].includes(row.kind)
 export function filterPlan(rows, { pid = '', role = 'all', group = '', text = '' } = {}) {
-  return rows.filter((r) => {
-    if ((pid || role !== 'all') && !r.projects.some((p) => (!pid || p.id === pid) && inRole(p, role)))
-      return false
+  // Narrow the participant list before searching or exporting. A shared
+  // rehearsal may also involve a study outside the selected author role.
+  const selected =
+    pid || role !== 'all'
+      ? rows.flatMap((row) => {
+          const projects = row.projects.filter((p) => (!pid || p.id === pid) && inRole(p, role))
+          if (!projects.length) return []
+          const work = row.work.filter((w) =>
+            projects.some((p) => p.id === (w.task || w.suggestion).pid),
+          )
+          return [{ ...row, projects, work }]
+        })
+      : rows
+  return selected.filter((r) => {
     if (group === 'deadline' && !hasDueDate(r)) return false
     if (group === 'optional' && !r.optional) return false
     if (group === 'work' && !['slot', 'task', 'goal'].includes(r.kind) && !r.work.length) return false
@@ -241,7 +252,7 @@ export function lineFold(line) {
   }
   return out
 }
-export function exportSchedule(rows, now = new Date()) {
+export async function exportSchedule(rows, now = new Date()) {
   const stamp = icalTime(now)
   const lines = [
     'BEGIN:VCALENDAR',
@@ -249,7 +260,18 @@ export function exportSchedule(rows, now = new Date()) {
     'PRODID:-//Research OS//Schedule//JA',
     'CALSCALE:GREGORIAN',
   ]
-  for (const x of rows) {
+  // A source key can contain an internal thread ID, task text or a link.
+  // Stable opaque calendar IDs let a repeat import refer to the same event.
+  const encoder = new TextEncoder()
+  const ids = await Promise.all(
+    rows.map(async (x) => {
+      const bytes = await crypto.subtle.digest('SHA-256', encoder.encode('research-os/calendar/' + x.id))
+      return Array.from(new Uint8Array(bytes).slice(0, 16), (n) => n.toString(16).padStart(2, '0')).join(
+        '',
+      )
+    }),
+  )
+  for (const [index, x] of rows.entries()) {
     const { start, end } = range(x)
     const day = x.day,
       endDay = x.endDay || day
@@ -260,7 +282,7 @@ export function exportSchedule(rows, now = new Date()) {
         : '') + x.title
     lines.push(
       'BEGIN:VEVENT',
-      'UID:' + icalText(x.id) + '@research-os',
+      'UID:' + ids[index] + '@research-os',
       'DTSTAMP:' + stamp,
       'SUMMARY:' + icalText(summary),
     )

@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowRight,
   BookOpen,
+  CalendarDays,
   Check,
   ChevronDown,
   CircleCheck,
@@ -21,7 +22,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Btn, Dialog, Switches, useApp, useEditing } from './ui'
-import { download } from './data.js'
+import { dateText, download } from './data.js'
 import { resolveRef } from './research.js'
 import { stamp } from './live.js'
 import { addVersions, processFile } from './library.js'
@@ -32,9 +33,15 @@ import {
   draftName,
   freezeDraft,
   insertAt,
+  meetingBody,
+  meetingDraft,
+  meetingFields,
+  meetingKey,
+  meetingSheet,
   newDraft,
   nextSteps,
   outlines,
+  previousDecisions,
   putDraft,
   removeDraft,
   restoreDraft,
@@ -252,9 +259,9 @@ function DraftList({ p, active, make, select, close }) {
     </Dialog>
   )
 }
-function Formatted({ text }) {
+function Formatted({ text, label = '文書のプレビュー' }) {
   return (
-    <div className="draft-readable" tabIndex={0} role="region" aria-label="文書のプレビュー">
+    <div className="draft-readable" tabIndex={0} role="region" aria-label={label}>
       {text.split('\n').map((line, i) => {
         if (/^#{1,3}\s/.test(line)) return <h3 key={i}>{line.replace(/^#+\s*/, '')}</h3>
         if (/^- \[ \]/.test(line)) return <p key={i}>{'☐ ' + line.slice(5)}</p>
@@ -266,16 +273,49 @@ function Formatted({ text }) {
   )
 }
 
+const hasSheet = (doc) => doc.type === 'meeting' && !!meetingSheet(doc.body)
+function MeetingNotes({ sheet, change, flush, previous }) {
+  return (
+    <div className="meeting-notes">
+      {previous && (
+        <details className="meeting-previous" key={previous.row.id}>
+          <summary>{dateText(previous.row.day)}に決まったこと</summary>
+          <p>{previous.decisions}</p>
+        </details>
+      )}
+      {meetingFields.map(([key, label]) => (
+        <label key={key}>
+          <span>
+            {label}
+            {key === 'actions' && <small>1行ずつ作業候補に追加</small>}
+          </span>
+          <textarea
+            aria-label={label}
+            rows={Math.min(6, sheet[key].split('\n').length)}
+            value={sheet[key]}
+            onChange={(e) => change({ ...sheet, [key]: e.target.value })}
+            onBlur={flush}
+            data-part={key}
+          />
+        </label>
+      ))}
+      {sheet.context && <Formatted label="研究の情報" text={sheet.context} />}
+    </div>
+  )
+}
+
 export function Workbench({ s, p, request, tools }) {
   const { status, mode } = useApp()
   const records = useMemo(() => s.records.filter((r) => r.pid === p.id), [s.records, p.id])
   const [initial] = useState(() =>
     request.event
-      ? newDraft(s, p, 'meeting', request)
+      ? meetingDraft(p, request.event) || newDraft(s, p, 'meeting', request)
       : p.writing?.find((x) => x.id === request.docId) || p.writing?.[0] || newDraft(s, p),
   )
   const [active, pick] = useState(initial.id)
-  const [preview, show] = useState(!p.writing?.some((x) => x.id === initial.id))
+  const [preview, show] = useState(() =>
+    hasSheet(initial) ? 'notes' : !p.writing?.some((x) => x.id === initial.id),
+  )
   const [dirty, stage] = useState(null)
   const stored = p.writing?.find((x) => x.id === active)
   // A fresh preview can open before local connections finish loading. Keep its
@@ -287,6 +327,11 @@ export function Workbench({ s, p, request, tools }) {
       ? { ...initial, body: reportText(s, p, initial.type, request) }
       : initial)
   const [book, open] = useState(() => initialDocument(records, p, s.d.reading, request, initial))
+  const sheet = useMemo(
+    () => (doc.type === 'meeting' ? meetingSheet(doc.body) : null),
+    [doc.type, doc.body],
+  )
+  const modeView = preview === 'notes' && !sheet ? false : preview
   const [pane, select] = useState(request.context ? 'context' : 'book')
   const [focus, expand] = useState(false)
   const [mobile, side] = useState(request.side || (request.ref ? 'book' : 'editor'))
@@ -363,7 +408,7 @@ export function Workbench({ s, p, request, tools }) {
     }
     close()
     side('editor')
-    show(false)
+    show(hasSheet(value) ? 'notes' : false)
   }
   const fresh = (kind) => load(newDraft(s, p, kind), true)
   const move = (cursor) =>
@@ -427,6 +472,21 @@ export function Workbench({ s, p, request, tools }) {
     }
     if (e.key === 'Enter') {
       e.preventDefault()
+      if (modeView === 'notes') {
+        const input = e.currentTarget.querySelector('[data-part="actions"]')
+        const value = sheet.actions
+        if (value && !value.endsWith('\n')) {
+          apply({ ...doc, body: meetingBody({ ...sheet, actions: value + '\n' }) })
+        }
+        input.focus()
+        requestAnimationFrame(() => {
+          if (document.activeElement === input) {
+            input.setSelectionRange(input.value.length, input.value.length)
+            input.scrollTop = input.scrollHeight
+          }
+        })
+        return
+      }
       splice('- [ ] ')
     }
   }
@@ -440,6 +500,9 @@ export function Workbench({ s, p, request, tools }) {
           ? '保存中'
           : '保存済み'
   const wordCount = doc.body.replace(/\s/g, '').length
+  const linked =
+    doc.meeting &&
+    s.dates.find((row) => row.projects.some((x) => x.id === p.id) && meetingKey(row) === doc.meeting)
   return (
     <div className={'workbench' + (focus ? ' single-editor' : '')} data-side={mobile}>
       <div className="bench-mobile">
@@ -500,6 +563,21 @@ export function Workbench({ s, p, request, tools }) {
             </Btn>
           </div>
           <div className="writing-paper">
+            {linked && (
+              <button
+                type="button"
+                className="draft-event"
+                onClick={() => s.calendar(linked.day, p.id, linked.id)}
+                title="予定で確認"
+              >
+                <CalendarDays size={14} />
+                <time dateTime={linked.day}>
+                  {[dateText(linked.day), linked.time].filter(Boolean).join('　')}
+                </time>
+                <span>{linked.title}</span>
+                <ArrowRight size={13} />
+              </button>
+            )}
             <input
               className="draft-name"
               aria-label="文書タイトル"
@@ -512,15 +590,12 @@ export function Workbench({ s, p, request, tools }) {
             <div className="writing-controls">
               <Switches
                 label="執筆モード"
-                items={[
-                  [false, '編集'],
-                  [true, 'プレビュー'],
-                ]}
-                value={preview}
+                items={[...(sheet ? [['notes', '記入']] : []), [false, '編集'], [true, 'プレビュー']]}
+                value={modeView}
                 set={show}
               />
               <span className="grow" />
-              {preview ? (
+              {modeView ? (
                 !stored && (
                   <Btn icon={Save} variant="small ghost" onClick={() => save(doc)}>
                     下書きに残す
@@ -547,7 +622,14 @@ export function Workbench({ s, p, request, tools }) {
               )}
             </div>
             <div className="writing-body">
-              {preview ? (
+              {modeView === 'notes' ? (
+                <MeetingNotes
+                  sheet={sheet}
+                  previous={previousDecisions(p, linked, s.dates)}
+                  change={(data) => apply({ ...doc, body: meetingBody(data) })}
+                  flush={flush}
+                />
+              ) : modeView ? (
                 <Formatted text={doc.body} />
               ) : (
                 <textarea
@@ -602,8 +684,9 @@ export function Workbench({ s, p, request, tools }) {
           checkpoint={checkpoint}
           close={close}
           restore={(id) => {
-            save(restoreDraft(doc, id))
-            show(false)
+            const restored = restoreDraft(doc, id)
+            save(restored)
+            show(hasSheet(restored) ? 'notes' : false)
             close()
           }}
         />

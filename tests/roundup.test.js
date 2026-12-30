@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { projectActivity, roundup, hasReport } from '../src/roundup.js'
 import { addDays, filterPlan } from '../src/planner.js'
 import { localDay } from '../src/data.js'
+import { meetingBody } from '../src/writing.js'
 
 const today = localDay(0, '2032-01-04T12:00:00')
 const at = (n) => addDays(today, n) + 'T12:00:00'
@@ -124,6 +125,30 @@ test('the selected count follows the visible options including updates and goals
   const noUpdates = roundup(activity, { showCounts: false })
   assert.equal(noUpdates.activitySeen, 2)
   assert.doesNotMatch(noUpdates.doc.body, /連絡のみ|関連する更新/)
+})
+test('only an explicit selection can add decisions from recent meetings to a report', () => {
+  const memo = {
+    title: '議事メモ',
+    type: 'meeting',
+    updated: at(0),
+    body: meetingBody({
+      topics: '相談中の話題',
+      decisions: '確定した修正',
+      actions: '検討中の候補',
+      context: '未公開の資料',
+    }),
+  }
+  const older = { ...memo, updated: at(-9), body: meetingBody({ decisions: '前週の決定' }) }
+  const project = { ...b, writing: [memo, older] }
+  const data = { ...sample, d: { ...sample.d, projects: [a, project, c] } }
+  const activity = projectActivity(data)
+  const withDecisions = { showDecisions: true }
+  assert.doesNotMatch(roundup(activity).doc.body, /確定した修正|会議で決まったこと/)
+  const body = roundup(activity, withDecisions).doc.body
+  assert.match(body, /確定した修正/)
+  assert.doesNotMatch(body, /前週の決定|相談中の話題|検討中の候補|未公開の資料/)
+  assert.doesNotMatch(roundup(activity, { ...withDecisions, role: 'lead' }).doc.body, /確定した修正/)
+  assert.match(roundup(projectActivity(data, 14), withDecisions).doc.body, /前週の決定/)
 })
 test('deadline navigation retains mandatory milestones and excludes optional submissions', () => {
   const base = { projects: [a], work: [], day: today }

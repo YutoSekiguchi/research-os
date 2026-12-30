@@ -106,11 +106,12 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
   const dates = useMemo(() => planningRows(d, live), [d, live])
   const [plan, setPlan] = useState(null)
   const [deskRequest, requestDesk] = useState(null)
-  const calendar = (day = b.today, pid = '', id = '', scope = 'all') => {
+  const calendar = (day = b.today, pid = '', id = '', scope = 'all', reveal = !!id) => {
     setPlan({
       day,
       pid,
       id,
+      jump: reveal ? uid() : '',
       role: scope === 'coauthor' ? 'coauthor' : 'all',
       group: scope === 'deadline' ? 'deadline' : '',
     })
@@ -247,7 +248,7 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
     const route = location.hash.slice(1)
     if (route === 'calendar' || route.startsWith('calendar=')) {
       const day = new URLSearchParams(route).get('calendar')
-      calendar(validDay(day) ? day : b.today)
+      calendar(validDay(day) ? day : b.today, '', '', 'all', validDay(day))
       history.replaceState(null, '', location.pathname + location.search)
       return
     }
@@ -1437,7 +1438,7 @@ function Folder({ s, p }) {
         <button
           className="text-skip"
           onClick={() =>
-            tab === 'work' && s.deskRequest?.event
+            tab === 'work' && s.deskRequest?.fromPlan
               ? s.go('calendar')
               : s.overview === 'updates'
                 ? s.visit('', 'updates')
@@ -1445,7 +1446,7 @@ function Folder({ s, p }) {
           }
         >
           <ArrowLeft size={15} />
-          {tab === 'work' && s.deskRequest?.event
+          {tab === 'work' && s.deskRequest?.fromPlan
             ? '予定に戻る'
             : s.overview === 'updates'
               ? '研究の更新'

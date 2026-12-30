@@ -792,20 +792,22 @@ function nextPresentation(s) {
   )
   if (!ready || daysLeft(ready.date) > 45) return null
   const p = ready.p
+  const material = presentationMaterial(s, p)
+  return material ? { ...ready, ...material } : null
+}
+function presentationMaterial(s, p) {
   const preferred = (p.picks || [])
     .map((item) => resolveRef(s.records, item))
     .find((x) => x?.r.pid === p.id && x.r.kind === 'slides' && x.v.pages.length > 1)
   const slides =
     preferred?.r ||
     s.records.find((r) => r.pid === p.id && r.kind === 'slides' && current(r).pages.length > 1)
-  return slides ? { ...ready, slides, v: preferred?.v || current(slides) } : null
+  return slides ? { slides, v: preferred?.v || current(slides) } : null
 }
 export function NextTalk({ s }) {
   const ready = nextPresentation(s)
   if (!ready) return null
   const { p, slides, v } = ready
-  const apps = document.querySelector('meta[name="research-apps"]')?.content?.split(' ') || []
-  const coach = s.b.local && apps.includes('presentation-coach')
   const last = s.d.notes.find((n) => n.pid === p.id && n.rehearsal?.deck === p.coach)?.rehearsal
   return (
     <section className="next-talk">
@@ -833,38 +835,45 @@ export function NextTalk({ s }) {
           </button>
         )}
       </div>
-      <div className="talk-tools">
-        <Btn variant="small" icon={FileText} onClick={() => s.view(slides.id, 1, v.id)}>
-          スライド
-        </Btn>
-        {coach ? (
-          <ToolLink
-            className="btn small"
-            href={
-              location.origin + '/presentation-coach/#deck=' + encodeURIComponent(p.coach) + '&script=1'
-            }
-          >
-            <Pencil size={15} />
-            発表台本
-          </ToolLink>
-        ) : (
-          <Btn
-            variant="small"
-            icon={Pencil}
-            onClick={() => s.bench(p.id, { ref: { id: slides.id, page: 1, version: v.id } })}
-          >
-            原稿を書く
-          </Btn>
-        )}
-        {coach && (
-          <ToolLink
-            className="btn primary small"
-            href={location.origin + '/presentation-coach/#deck=' + encodeURIComponent(p.coach)}
-          >
-            {ready.practice || '発表を練習'} <Play size={14} />
-          </ToolLink>
-        )}
-      </div>
+      <PresentationActions s={s} p={p} material={ready} practice={ready.practice} />
     </section>
+  )
+}
+
+export function PresentationActions({
+  s,
+  p,
+  material = presentationMaterial(s, p),
+  practice,
+  className = 'talk-tools',
+}) {
+  if (!material) return null
+  const { slides, v } = material
+  const coach = s.rehearsalFor({ kind: 'coach', pid: p.id })
+  return (
+    <div className={className}>
+      <Btn variant="small" icon={FileText} onClick={() => s.view(slides.id, 1, v.id)}>
+        スライド
+      </Btn>
+      {coach ? (
+        <ToolLink className="btn small" href={coach + '&script=1'}>
+          <Pencil size={15} />
+          発表台本
+        </ToolLink>
+      ) : (
+        <Btn
+          variant="small"
+          icon={Pencil}
+          onClick={() => s.bench(p.id, { ref: { id: slides.id, page: 1, version: v.id } })}
+        >
+          原稿を書く
+        </Btn>
+      )}
+      {coach && (
+        <ToolLink className="btn primary small" href={coach}>
+          {practice || rehearsalLabel(p)} <Play size={14} />
+        </ToolLink>
+      )}
+    </div>
   )
 }

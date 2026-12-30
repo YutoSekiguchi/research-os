@@ -41,6 +41,8 @@ export function validWriting(rows) {
           Array.isArray(x.next) &&
           x.next.every((t) => t && text(t.title) && text(t.line) && (!t.due || validDay(t.due))) &&
           (!x.record || text(x.record)) &&
+          (x.meeting === undefined ||
+            (x.type === 'meeting' && text(x.meeting) && x.meeting.length > 0)) &&
           (!x.anchor || pages([x.anchor])),
       ))
   )
@@ -53,6 +55,31 @@ const plain = (text) =>
   String(text || '')
     .replace(/\s+/g, ' ')
     .trim()
+export const meetingFields = [
+  ['topics', '相談したいこと', '- '],
+  ['decisions', '決まったこと', '- '],
+  ['actions', '次にやること', '- [ ] '],
+]
+// Both editors use one body. Never replace a custom Markdown layout with a form.
+export function meetingBody(sheet) {
+  const sections = meetingFields.map(([key, label, mark]) => {
+    const value = sheet[key]
+    return ['## ' + label, ...(value ? value.split('\n').map((line) => mark + line) : [])].join('\n')
+  })
+  if (sheet.context) sections.push(sheet.context)
+  return sections.join('\n\n')
+}
+export function meetingSheet(body) {
+  const parts = body.split('\n\n')
+  const sheet = {}
+  for (const [key, label, mark] of meetingFields) {
+    const [heading, ...lines] = (parts.shift() || '').split('\n')
+    if (heading !== '## ' + label || !lines.every((line) => line.startsWith(mark))) return null
+    sheet[key] = lines.map((line) => line.slice(mark.length)).join('\n')
+  }
+  sheet.context = parts.join('\n\n')
+  return meetingBody(sheet) === body ? sheet : null
+}
 export function reportText({ d, dates, items, records, b }, p, kind = 'brief', request = {}) {
   const ofProject = (x) => x.pid === p.id
   const upcoming = dates.filter(
@@ -65,7 +92,7 @@ export function reportText({ d, dates, items, records, b }, p, kind = 'brief', r
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   const reviews = d.reviews.filter((t) => ofProject(t) && t.state !== '完了')
   const event = request.event
-  const scope = event ? [event.day, event.time, event.title].filter(Boolean).join('　') : p.title
+  const scope = event ? [event.day, event.time, plain(event.title)].filter(Boolean).join('　') : p.title
   const question = section('研究の問い', plain(p.question))
   const goal = section('目標', plain(p.goal))
   const done = section(
@@ -99,20 +126,15 @@ export function reportText({ d, dates, items, records, b }, p, kind = 'brief', r
     '参照資料',
     bullet(picks.slice(0, 4), (t) => t.r.name + (t.v.pages.length ? ' p. ' + t.page : '')),
   )
+  if (kind === 'meeting') {
+    const info = section('研究と日程', [plain(p.title), event && scope].filter(Boolean).join('\n'))
+    return meetingBody({
+      topics: plain(p.followup?.title),
+      context: [info, goal, done, tasks, checks, review, due, refs].filter(Boolean).join('\n\n'),
+    })
+  }
   const layouts = {
     brief: [p.title, question, goal, done, tasks, checks, review, due, discussion, refs],
-    meeting: [
-      scope,
-      goal,
-      done,
-      tasks,
-      checks,
-      review,
-      due,
-      discussion || '## 相談したいこと',
-      '## 決まったこと',
-      '## 次にやること\n- [ ] ',
-    ],
     paper: [
       p.title,
       '## 概要',
@@ -130,14 +152,50 @@ export function reportText({ d, dates, items, records, b }, p, kind = 'brief', r
   return (layouts[kind] || []).filter(Boolean).join('\n\n')
 }
 
+// Folder event IDs use array positions, which can shift after a catalog update.
+// A calendar occurrence has its own stable ID, even when its start time moves.
+export function meetingKey(event) {
+  if (!event?.id || event.kind !== 'event') return ''
+  return event.source === 'folder'
+    ? JSON.stringify(['folder', event.day, event.time || '', event.title])
+    : JSON.stringify([event.source, event.id])
+}
+export function meetingDraft(p, event) {
+  const key = meetingKey(event)
+  return key ? p.writing?.find((doc) => doc.type === 'meeting' && doc.meeting === key) : undefined
+}
+// The earlier decision is a reading aid. It never becomes part of the new file.
+export function previousDecisions(p, event, dates) {
+  if (!event?.title || !p.writing?.length) return null
+  const start = (r) => r.day + 'T' + (r.time || '').slice(0, 5)
+  let previous = null
+  for (const row of dates) {
+    if (
+      row.kind !== 'event' ||
+      row.source !== event.source ||
+      row.id === event.id ||
+      plain(row.title) !== plain(event.title) ||
+      !row.projects.some((x) => x.id === p.id) ||
+      start(row) >= start(event) ||
+      (previous && start(row) <= start(previous.row))
+    )
+      continue
+    const earlier = meetingDraft(p, row)
+    const decisions = earlier && meetingSheet(earlier.body)?.decisions.trim()
+    if (decisions) previous = { row, decisions }
+  }
+  return previous
+}
 export function newDraft(s, p, type = 'brief', request = {}) {
   const stamp = request.day || s.b.today
+  const meeting = type === 'meeting' && meetingKey(request.event)
   const title =
     type === 'blank' ? '無題' : (outlines.find(([k]) => k === type)?.[1] || 'メモ') + '　' + stamp
   return {
     id: uid(),
     type,
     title,
+    ...(meeting ? { meeting } : {}),
     body: reportText(s, p, type, request),
     updated: new Date().toISOString(),
     refs: [],
@@ -151,7 +209,17 @@ export function nextSteps(body, previous = [], day = localDay()) {
   const old = new Map(previous.map((x) => [x.line, x]))
   const result = new Map()
   let code = false
-  for (const raw of body.split(/\r?\n/)) {
+  // Quoted tasks in discussion or decision fields are not new assignments.
+  const sheet = body.startsWith('## 相談したいこと') && meetingSheet(body)
+  const source = sheet
+    ? sheet.actions
+        .split('\n')
+        .map((line) => '- [ ] ' + line)
+        .join('\n') +
+      '\n' +
+      sheet.context
+    : body
+  for (const raw of source.split(/\r?\n/)) {
     const line = raw.trim()
     if (/^(\x60{3}|~~~)/.test(line)) {
       code = !code
@@ -159,6 +227,7 @@ export function nextSteps(body, previous = [], day = localDay()) {
     }
     if (
       code ||
+      /^- \[ \]\s*(?:[-*]\s*)?\[x\]/i.test(line) ||
       !/^(?:[-*]\s*)?(?:\[ \]\s*\S|(?:TODO|次にやること|宿題|次回までに)[:：]\s*\S)/i.test(line)
     )
       continue

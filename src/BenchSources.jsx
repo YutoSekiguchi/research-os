@@ -37,6 +37,7 @@ export function initialDocument(records, p, reading, request, doc) {
   return (
     asked ||
     (doc?.anchor && resolveRef(records, doc.anchor)) ||
+    (request.event?.record && resolveRef(records, { id: request.event.record })) ||
     refs.find((x) => x.v.pages.length) ||
     (records.find(readable) && firstPage(records.find(readable))) ||
     refs[0] ||

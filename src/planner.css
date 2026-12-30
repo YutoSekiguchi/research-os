@@ -243,10 +243,17 @@
   color: var(--accent);
 }
 .plan-detail {
-  scroll-margin-top: 76px;
   border-left: 1px solid var(--line);
   padding-left: var(--g);
   container: day / inline-size;
+}
+.planner h2[tabindex]:focus-visible {
+  outline: 0;
+  text-decoration: underline solid var(--accent) 2px;
+  text-underline-offset: 5px;
+}
+.plan-detail .back-to-grid {
+  display: none;
 }
 .plan-detail > .between:first-child {
   padding-bottom: 11px;
@@ -315,9 +322,29 @@
 .day-folders svg {
   flex-shrink: 0;
 }
-.day-folders > div .text-skip:last-child {
+.day-folders > div > button.text-skip:last-of-type {
   color: var(--accent);
   font-weight: 600;
+}
+.plan-deck {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 1 0 100%;
+  margin: 2px 0 6px;
+}
+.plan-deck .btn.small {
+  font-size: 12px;
+  padding-inline: 9px;
+  flex: 1 1 auto;
+}
+@container day (max-width: 347px) {
+  .plan-deck .btn.small svg {
+    display: none;
+  }
+  .plan-deck .btn.small {
+    padding-inline: 6px;
+  }
 }
 .day-folders .text-skip,
 .day-sources :is(a, button),
@@ -458,6 +485,12 @@
   }
 }
 @container plan (max-width:845px) {
+  .plan-detail .back-to-grid {
+    display: inline-flex;
+    min-height: 36px;
+    font-size: 13px;
+    color: var(--accent);
+  }
   .plan-split {
     grid-template-columns: 1fr;
     gap: 20px;

@@ -10,7 +10,12 @@ import './roundup.css'
 export function Roundup({ s, close, pid }) {
   const [days, choose] = useState(7)
   const [role, scope] = useState('all')
-  const [options, configure] = useState({ showCounts: true, showChecks: false, goals: false })
+  const [options, configure] = useState({
+    showCounts: true,
+    showChecks: false,
+    showDecisions: false,
+    goals: false,
+  })
   const activity = useMemo(() => projectActivity(s, days), [s, days])
   const [ids, include] = useState(pid ? [pid] : null)
   const [text, setText] = useState(null)
@@ -114,6 +119,9 @@ export function Roundup({ s, close, pid }) {
             {[
               ['goals', '研究の目標'],
               ['showCounts', '関連する更新の件数'],
+              ...(activity.rows.some((x) => x.decisions.length)
+                ? [['showDecisions', '会議で決まったこと']]
+                : []),
               ['showChecks', '未確定の作業候補'],
             ].map(([key, label]) => (
               <label key={key}>

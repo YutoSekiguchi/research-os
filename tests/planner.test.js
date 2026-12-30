@@ -133,7 +133,7 @@ test('free time skips overlapping and overnight events, supports adjacent sessio
   assert.deepEqual(freeTime(list, addDays(day, 1), 25, now), { start: '', end: '' })
   assert.equal(conflict(list, addDays(day, 2), '01:00', '02:00').length, 0)
 })
-test('ICS export keeps JST times, exclusive all-day ends and no raw source URLs', () => {
+test('ICS export keeps JST times, exclusive all-day ends and no raw source URLs', async () => {
   const rows = [
     shared,
     deadline,
@@ -145,7 +145,7 @@ test('ICS export keeps JST times, exclusive all-day ends and no raw source URLs'
       title: '論文, テスト;\r\nURL:例' + '注'.repeat(100),
     },
   ].map((r) => ({ ...r, projects: [lead] }))
-  const ics = exportSchedule(rows)
+  const ics = await exportSchedule(rows)
   assert.ok(ics.split('\r\n').every((line) => Buffer.byteLength(line) <= 75))
   assert.ok(!ics.includes('https://') && !ics.includes('\r\nURL:'))
   const events = new ICAL.Component(ICAL.parse(ics)).getAllSubcomponents('vevent')
@@ -154,4 +154,34 @@ test('ICS export keeps JST times, exclusive all-day ends and no raw source URLs'
   assert.equal(events[1].getFirstPropertyValue('dtstart').toString(), '2032-02-29T11:59:00Z')
   assert.equal(events[2].getFirstPropertyValue('dtend').toString(), '2032-03-02')
   assert.equal(events[2].getFirstPropertyValue('summary'), rows[2].title.replace('\r', ''))
+})
+
+test('selected projects, linked work and exported calendar descriptions stay in scope', async () => {
+  const source = {
+    ...shared,
+    id: 'event/mail-thread-private',
+    projects: [lead, co],
+    work: [
+      { task: { pid: lead.id, title: '限定作業' } },
+      { suggestion: { pid: co.id, title: '共同の作業' } },
+    ],
+  }
+  const items = [source]
+  const subset = filterPlan(items, { role: 'coauthor' })
+  assert.deepEqual(subset[0].projects, [co])
+  assert.deepEqual(subset[0].work, [source.work[1]])
+  assert.equal(filterPlan(items, { role: 'coauthor', text: '限定作業' }).length, 0)
+  assert.equal(filterPlan(items, { pid: lead.id, text: '共同の作業' }).length, 0)
+  assert.equal(source.projects.length, 2)
+  assert.equal(source.work.length, 2)
+  const exported = await exportSchedule(subset)
+  assert.ok(!exported.includes('mail-thread-private'))
+  const first = (text) => new ICAL.Component(ICAL.parse(text)).getFirstSubcomponent('vevent')
+  assert.equal(first(exported).getFirstPropertyValue('description'), co.title)
+  const uid = first(exported).getFirstPropertyValue('uid')
+  assert.match(uid, /^[a-f0-9]{32}@research-os$/)
+  assert.equal(
+    first(await exportSchedule([{ ...source, time: '10:00–11:00' }])).getFirstPropertyValue('uid'),
+    uid,
+  )
 })
