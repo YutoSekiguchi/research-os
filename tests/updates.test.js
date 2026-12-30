@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { canonical, digest, itemKey, dayInJapan, routing } from '../mac/route.js'
 import { readable, content, ServiceError, ConnectorSession } from '../mac/connector.js'
-import { checkAccount, mail, drive, calendar } from '../mac/providers.js'
+import { checkAccount, mail, drive, calendar, slack } from '../mac/providers.js'
 import {
   calendarItem,
   commentItems,
@@ -284,7 +284,10 @@ test('incremental mail reads skip previous bodies and retain their deadlines', a
       bodies++
       return {
         id: googleRow.id,
-        payload: { mime_type: 'text/plain', body: { content: '1/5までに原稿の修正をお願いします' } },
+        payload: {
+          mime_type: 'text/plain',
+          body: { content: '1/5までに原稿の修正をお願いします' },
+        },
       }
     },
   }
@@ -323,6 +326,46 @@ test('Slack parser discards non-permalinks and leaves instructions as inert text
   assert.equal(slackRows({ results: text })[0].direct, true)
   assert.equal(slackRows({ results: text.replace('example.slack.com', 'other.example.org') }).length, 0)
   assert.throws(() => slackRows({ results: '### Result invalid' }), { code: 'format' })
+})
+test('a Slack burst reaches an older request, stops at known posts and guards repeated cursors', async () => {
+  const row = (i, count) =>
+    [
+      '### Result ' + (i + 1) + ' of ' + count,
+      'Channel: #shared (ID: C2345678)',
+      'From: X (ID: U7654321)',
+      'Message_ts: ' + (now / 1000 - i * 10) + '.000100',
+      'Permalink: [link](' + post.url + i + ')',
+      'Text:',
+      '> ' + (i === 20 ? post.text : '沿岸の波高　発表スライドの共有です'),
+    ].join('\n')
+  for (const looping of [false, true]) {
+    let calls = 0
+    const result = await slack({
+      config: { ...ns, slack: { ...ns.slack, groups: [], terms: [] } },
+      at: now,
+      router,
+      previous: { lastGood: now - 1800000, wide: now - 1800000, entries: [] },
+      client: {
+        async read(tool, args) {
+          assert.equal(tool, 'slack.slack_search_public_and_private')
+          if (!args.filters.startsWith('to:me')) return { results: '' }
+          calls++
+          assert.equal(args.cursor, calls === 1 ? undefined : 'second')
+          const results =
+            calls === 1
+              ? Array.from({ length: 20 }, (_, i) => row(i, 23)).join('\n')
+              : row(20, 23) + (looping ? '' : '\n' + row(200, 220))
+          return {
+            results,
+            pagination_info: 'next cursor \x60' + (looping || calls === 1 ? 'second' : 'third') + '\x60',
+          }
+        },
+      },
+    })
+    assert.equal(calls, 2)
+    assert.equal(result.limited, looping)
+    assert.equal(result.entries.flatMap((x) => x.actions || []).length, 1)
+  }
 })
 test('Drive reads link metadata, screens private exports, and removes resolved assignments', async () => {
   const doc = driveItem(file, router)
@@ -494,6 +537,95 @@ const testRows = {
   calendar: [calendarItem(shared, router, true)],
   slack: slackItems(post, router, ns),
 }
+const coFile = {
+  ...file,
+  id: 'cofile123456',
+  title: '沿岸の波高　共著原稿',
+  url: 'https://docs.google.com/document/d/cofile123456/edit',
+}
+const requestWithLink = {
+  ...post,
+  channel: 'D1111111',
+  direct: true,
+  text: '1/6までに確認してください <https://drive.google.com/open?id=cofile123456&resourcekey=dropme|原稿>',
+}
+test('a direct review request can be routed by a known document without the paper title', () => {
+  const incoming = router.withDrive([driveItem(coFile, router)])
+  assert.deepEqual(slackItems(requestWithLink, router, ns), [])
+  const rows = slackItems(requestWithLink, incoming, ns)
+  assert.deepEqual(rows[0].targets, ['beta'])
+  assert.equal(rows[0].why, '資料のリンク')
+  assert.equal(rows[0].url, requestWithLink.url)
+  assert.equal(rows[0].actions.length, 1)
+  assert.equal(rows[1].day, '2032-01-06')
+  assert(!JSON.stringify(rows).includes('dropme'))
+  const team = slackItems({ ...requestWithLink, direct: false }, incoming, ns)
+  assert.equal(team[0].kind, 'material')
+  assert.equal(team[0].actions.length, 0)
+  const snippet = '原稿を確認してください ' + coFile.url
+  const mailRow = { ...googleRow, subject: '原稿のお願い', snippet }
+  const head = mailHead(mailRow, incoming, me)
+  assert.deepEqual(head.targets, ['beta'])
+  assert.equal(mailItems(head, mailRow, snippet, incoming)[0].actions.length, 1)
+  const item = calendarItem(
+    { ...shared, summary: '発表前の打ち合わせ', description: coFile.url },
+    incoming,
+    true,
+  )
+  assert.deepEqual(item.targets, ['beta'])
+  assert.equal(item.actions.length, 0)
+  assert(!JSON.stringify(item).includes(coFile.id))
+})
+test('conflicting files, unknown links and unrelated domains cannot identify one author', () => {
+  const incoming = router.withDrive([driveItem(coFile, router)])
+  const one = (text, fields = {}) => slackItems({ ...requestWithLink, text, ...fields }, incoming, ns)
+  const body = '1/6までに原稿を確認してください '
+  for (const url of [
+    link + ' ' + coFile.url,
+    coFile.url.replace('docs.google.com', 'docs.google.com.invalid'),
+    coFile.url.replace('https:', 'http:'),
+    coFile.url.replace(coFile.id, coFile.id + 'a'),
+    'https://example.org/?continue=' + coFile.url,
+    'https://drive.google.com/drive/folders/' + coFile.id,
+  ])
+    assert.deepEqual(one(body + url), [])
+  assert.deepEqual(one(body + link, { channel: post.channel }), [])
+  assert.deepEqual(one(body + link)[0].targets, ['alpha'])
+  assert.deepEqual(one('Wave2032 発表練習の資料 ' + coFile.url)[0].targets, ['alpha', 'beta'])
+  assert.deepEqual(one(body + '非公開の一覧 ' + coFile.url), [])
+  assert.deepEqual(one(body + '認証コード ' + coFile.url), [])
+  assert.equal(
+    calendarItem({ ...shared, summary: '食事の予定', description: coFile.url }, incoming),
+    null,
+  )
+})
+test('a completed Drive refresh informs the other providers and stopping it drops that index', async (t) => {
+  let time = now
+  const { root } = fixture(t)
+  const study = createUpdates(root, {
+    factory: fake,
+    clock: () => time,
+    async load(name, _client, config, matcher) {
+      if (name === 'drive') {
+        const prior = matcher.match('資料', { references: coFile.url })
+        if (prior) throw Error('A renamed file would keep its previous topic')
+        return { entries: [driveItem(coFile, matcher)] }
+      }
+      return { entries: name === 'slack' ? slackItems(requestWithLink, matcher, config) : [] }
+    },
+  })
+  await study.refresh()
+  assert.equal(study.view().sources.slack.count, 0)
+  time += 1800000
+  await study.refresh()
+  assert.equal(study.view().sources.drive.error, '')
+  assert.equal(study.view().sources.slack.count, 2)
+  assert(study.control({ action: 'toggle', source: 'drive', enabled: false }))
+  time += 1800000
+  await study.refresh()
+  assert.equal(study.view().sources.slack.count, 0)
+  study.stop()
+})
 test('application-scoped polling respects the interval, combines simultaneous reads and recovers per service', async (t) => {
   const { root, file } = fixture(t)
   let time = now,
@@ -612,7 +744,10 @@ test('no setup, a foreign or insecure settings file and linked caches cannot ini
 })
 test('query or account changes invalidate cached responses before any new reads', async (t) => {
   const { root, save } = fixture(t)
-  const a = createUpdates(root, { factory: fake, load: async (name) => ({ entries: testRows[name] }) })
+  const a = createUpdates(root, {
+    factory: fake,
+    load: async (name) => ({ entries: testRows[name] }),
+  })
   await a.refresh()
   assert(a.view().items.length > 0)
   a.stop()

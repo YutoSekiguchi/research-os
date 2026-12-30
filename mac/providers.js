@@ -343,7 +343,12 @@ export async function slack({ client, config, router, previous, at }) {
   let limited = false
   for (const job of searches) {
     let cursor = ''
-    for (let i = 0; i < job.depth; i++) {
+    const seen = new Set()
+    const checkpoint = job.after ? previous?.wide : previous?.lastGood
+    // Twenty is the connector's per-page maximum. Follow a burst of fresh
+    // posts until we encounter the previous window, with a hard per-query cap.
+    const pages = checkpoint ? 6 : job.depth
+    for (let i = 0; i < pages; i++) {
       const after = job.after || recent
       const args = {
         filters: (job.scope + ' after:' + after).trim(),
@@ -367,13 +372,13 @@ export async function slack({ client, config, router, previous, at }) {
       }
       cursor = data.pagination_info?.match(/cursor\s+\x60([^\x60]+)\x60/i)?.[1] || ''
       if (!cursor) break
-      if (
-        !baseline &&
-        i === job.depth - 1 &&
-        parsed.length &&
-        parsed.every((x) => Date.parse(x.at) > (previous?.lastGood || at))
-      )
+      if (!checkpoint) continue
+      if (parsed.some((x) => Date.parse(x.at) < checkpoint - 120000)) break
+      if (seen.has(cursor) || i + 1 === pages) {
         limited = true
+        break
+      }
+      seen.add(cursor)
     }
   }
   const entries = [...messages.values()].flatMap((m) => slackItems(m, router, config))

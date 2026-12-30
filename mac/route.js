@@ -59,20 +59,48 @@ export function canonical(value) {
 }
 const validName = /^[\w-]{1,90}$/
 const normalize = (words) => [...new Set((words || []).map(compact).filter((x) => x.length >= 2))]
-export function routing(config, catalog) {
+export function routing(config, catalog, driveFiles = []) {
   const folders = catalog.folders
   const ids = new Set(folders.map((f) => f.id))
   const destinations = (a) => [
     ...new Set((a || []).filter((id) => typeof id === 'string' && ids.has(id) && validName.test(id))),
   ]
   const previous = new Map()
+  const documents = new Map()
+  const remember = (key, targets) => {
+    if (key.startsWith('g/') && targets.length) {
+      documents.set(key, [...new Set([...(documents.get(key) || []), ...targets])])
+    }
+  }
   for (const f of folders)
     for (const r of f.files || []) {
       if (!r.url) continue
       const url = canonical(r.url)
       if (!url) continue
       previous.set(url, [...new Set([...(previous.get(url) || []), f.id])])
+      if (!r.url.includes('/folders/')) remember(url, [f.id])
     }
+  for (const r of driveFiles) {
+    if (r.source !== 'drive' || r.kind !== 'material' || r.tag === 'フォルダ') continue
+    remember(canonical(r.url), destinations(r.targets))
+  }
+  // Compare file IDs locally. Never fetch a URL from the text, index a query
+  // parameter as a second link, or persist link labels and sharing tokens.
+  function byDocument(value) {
+    if (!value || !documents.size) return []
+    const targets = new Set()
+    for (const part of String(value)
+      .slice(0, 9000)
+      .matchAll(/https?:\/\/[^\s<>"'|、。）」]+/gi)) {
+      const raw = part[0]
+      if (!/^https:\/\/(?:docs|drive)\.google\.com\/(?:[^?#]*\/d\/[\w-]{10,}|(?:open|uc)\?)/i.test(raw))
+        continue
+      const key = canonical(raw)
+      if (!key.startsWith('g/')) continue
+      for (const id of documents.get(key) || []) targets.add(id)
+    }
+    return [...targets]
+  }
   const skip = new Set(normalize(config.ambiguous))
   const sets = folders.map((f) => ({
     id: f.id,
@@ -147,6 +175,9 @@ export function routing(config, catalog) {
     }
     if (cohort) return { targets: cohort.targets, shared: cohort.label, why: '同じ発表先' }
     if (direct?.length) return { targets: direct, why: '登録済みの資料' }
+    const refs = byDocument(options.references)
+    if (refs.length > 1 || (refs.length && context.length && !context.includes(refs[0]))) return null
+    if (refs.length) return { targets: refs, why: '資料のリンク' }
     if (context.length)
       return {
         targets: context,
@@ -155,7 +186,14 @@ export function routing(config, catalog) {
       }
     return null
   }
-  return { match, allowed, previous, folders, roles: new Map(folders.map((p) => [p.id, p.role])) }
+  return {
+    match,
+    allowed,
+    previous,
+    folders,
+    roles: new Map(folders.map((p) => [p.id, p.role])),
+    withDrive: (files) => routing(config, catalog, files),
+  }
 }
 export const suspicious = (s) =>
   /password|passcode|one.time.code|verification code|reset link|パスワード|認証番号|認証コード|ワンタイム|暗証番号|秘密鍵|api[_ -]?key|authorization:\s*bearer|xox[bap]-|ghp_[a-zA-Z0-9]{10,}|ログイン情報|参加者(?:名簿|リスト)|学籍番号|個人情報|^\s*private\s*$/im.test(

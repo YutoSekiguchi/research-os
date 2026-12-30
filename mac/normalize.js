@@ -159,7 +159,7 @@ export function mailBody(payload) {
       .replace(/&quot;/gi, '"'),
   )
 }
-function signals(body, source, at, key, scope) {
+function signals(body, source, at, key, scope, knownDocument = false) {
   if (!scope || skipBody.test(body.slice(0, 150))) return []
   const rows = body
     .split('\n')
@@ -169,7 +169,7 @@ function signals(body, source, at, key, scope) {
         !inform.test(r) &&
         !/^>/.test(r) &&
         request.test(r) &&
-        research.test(r) &&
+        (research.test(r) || (knownDocument && /確認|修正|チェック|review|check|revise/i.test(r))) &&
         !/(?:必要ありません|不要|対応済|既に提出|中止|キャンセル|no action|if (?:you wish|applicable)|optional|ignore (?:this|if))/i.test(
           r,
         ),
@@ -260,7 +260,7 @@ export function mailHead(row, router, me) {
     !row.id
   )
     return null
-  const dest = router.match(title + ' ' + snippet, { url })
+  const dest = router.match(title + ' ' + snippet, { url, references: row.snippet })
   if (!dest) return null
   const labels = Array.isArray(row.labels) ? row.labels : []
   const matchesAddress = (t) =>
@@ -349,7 +349,7 @@ export function mailItems(head, row, text, router) {
     !received &&
     !steps.length &&
     !/confirmation|registration|eRights|copyright|paper processing|proofs|TAPS/i.test(title)
-      ? signals(body, source, at, id, true)
+      ? signals(body, source, at, id, true, entry.why === '資料のリンク')
       : []
   const result = [
     {
@@ -387,7 +387,15 @@ export function mailItems(head, row, text, router) {
       optional,
       tag: optional ? '任意' : '締切',
       actions: create
-        ? [{ title: m.title + 'を確認する', due: m.day, until: m.day, key: mid, evidence: m.detail }]
+        ? [
+            {
+              title: m.title + 'を確認する',
+              due: m.day,
+              until: m.day,
+              key: mid,
+              evidence: m.detail,
+            },
+          ]
         : [],
     })
   }
@@ -453,8 +461,10 @@ export function calendarItem(row, router, shared = false) {
   const eventTime = (date) => datesOf(validDay(date) ? date + 'T00:00:00+09:00' : date)
   const start = eventTime(row.start)
   if (!start) return null
+  const context = title + ' ' + clean(row.description, 290)
   const dest =
-    router.match(title, { url }) || router.match(title + ' ' + clean(row.description, 290), { url })
+    router.match(title, { url }) ||
+    router.match(context, { url, references: research.test(context) ? row.description : '' })
   if (!dest) return null
   const day = dayInJapan(start)
   const timeAt = (x) => new Date(Date.parse(x) + 9 * 3600000).toISOString().slice(11, 16)
@@ -569,7 +579,12 @@ export function slackItems(row, router, settings) {
     return []
   if (context.length > 1 && !/発表練習|開催日|プログラム|参加登録|予稿集|提出期限/.test(visible))
     context = []
-  const dest = router.match(visible || '資料', { url, context, label: assigned?.label })
+  const dest = router.match(visible || '資料', {
+    url,
+    context,
+    label: assigned?.label,
+    references: text,
+  })
   if (!dest) return []
   const self = who === settings.slack.user
   const mentions = Array.from(text.matchAll(/<@([A-Z0-9]+)(?:\|[^>]+)?>/g), (m) => m[1])
@@ -597,7 +612,7 @@ export function slackItems(row, router, settings) {
     !!page ||
     (/https:\/\//.test(text) && !!material.test(visible) && !/cast\.|zoom\.us/i.test(text))
   const title = detail.replace(/^\x60+/, '').trim() || '共有された研究資料'
-  const actions = signals(visible, 'slack', at, id, specific && !page)
+  const actions = signals(visible, 'slack', at, id, specific && !page, dest.why === '資料のリンク')
   const out = [
     {
       id,

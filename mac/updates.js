@@ -263,6 +263,10 @@ export function createUpdates(
           } catch (e) {
             startError = e
           }
+          // Reuse a completed snapshot. Drive never classifies a file against
+          // its own older name. Switching Drive off removes this extra index.
+          const files = options.active.drive && store.sources.drive?.entries
+          const incoming = files?.length ? router.withDrive(files) : router
           await Promise.all(
             work.map(async (name) => {
               const n = tickets.get(name)
@@ -276,7 +280,14 @@ export function createUpdates(
               try {
                 if (!valid(name, n)) return
                 if (startError) throw startError
-                const result = await load(name, guarded, options, router, previous, now)
+                const result = await load(
+                  name,
+                  guarded,
+                  options,
+                  name === 'drive' ? router : incoming,
+                  previous,
+                  now,
+                )
                 if (!valid(name, n)) return
                 store.sources[name] = { ...result, lastGood: clock(), lastAttempt: now }
                 retry.delete(name)
