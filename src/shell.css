@@ -588,12 +588,10 @@ html {
   }
   @keyframes pop-panel {
     from {
-      transform: translateY(6px);
-      opacity: 0.75;
+      transform: translateY(4px);
     }
     to {
       transform: none;
-      opacity: 1;
     }
   }
 }

@@ -405,6 +405,11 @@
 .plan-action {
   padding-top: 9px;
 }
+.day-detail .slot-issue {
+  color: var(--amber);
+  margin: 4px 0;
+  font-size: 12px;
+}
 .plan-action b {
   display: block;
   font-size: 13px;

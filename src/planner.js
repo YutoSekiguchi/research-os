@@ -128,11 +128,12 @@ export function schedulingRows(rows, day, periods) {
   })
   return extra.length ? [...rows, ...extra] : rows
 }
-export function freeTime(rows, day, minutes = 30, now = new Date()) {
+export function freeTime(rows, day, minutes = 30, now = new Date(), before = '') {
   const from = day === localDay(0, now) ? nextStart(now) : 0
   const size = Math.max(5, Math.min(720, Math.round(minutes) || 30))
   const blocked = occupied(rows, day)
-  for (let n = Math.max(9 * 60, from); n + size < 1440; n += 5) {
+  const until = validClock(before) ? toMinutes(before) : 1439
+  for (let n = Math.max(9 * 60, from); n + size <= until; n += 5) {
     if (!blocked.some((x) => x.start < n + size && x.end > n))
       return { start: clockAt(n), end: clockAt(n + size) }
   }
@@ -142,12 +143,51 @@ export function freeTime(rows, day, minutes = 30, now = new Date()) {
 const action = (w) => w.task || w.suggestion
 const keyOfWork = (w) => (w.task ? 'task/' + w.task.id : 'source/' + w.suggestion.key)
 
+function workLimits(rows, day) {
+  const limits = new Map()
+  for (const row of rows) {
+    if (row.day !== day || row.slot || row.optional || !row.work?.length) continue
+    const time = range(row).start
+    if (!time) continue
+    for (const w of row.work) {
+      const key = keyOfWork(w)
+      if (!limits.has(key) || time < limits.get(key)) limits.set(key, time)
+    }
+  }
+  return limits
+}
+
+function limitOf(w, limits) {
+  const item = action(w)
+  const time = range({ time: item.liveTime || item.follow?.time }).start
+  return [time, limits.get(keyOfWork(w))].filter(Boolean).sort()[0] || ''
+}
+
+export function workDueTime(rows, w) {
+  if (!w || !action(w).due) return ''
+  return limitOf(w, workLimits(rows, action(w).due))
+}
+
+export function slotIssue(rows, row, today) {
+  if (!row.slot || row.done || row.day < today) return ''
+  const { start, end } = row.slot
+  for (const w of row.work) {
+    const due = action(w).due
+    const by = due === row.day && workDueTime(rows, w)
+    if (due && (due < row.day || (by && by < end))) return '期限より後'
+  }
+  return conflict(rows, row.day, start, end, row.id).length ? '研究予定と重複' : ''
+}
+
 // Only defer the item from the home queue if its reservation still fits.
 // An earlier deadline, a deleted slot or an active timer brings it straight back.
 export function homeWork(items, rows, today, active) {
   const reserved = new Map()
+  const issues = new Map()
   for (const r of rows) {
     if (!r.slot || r.done || r.day < today) continue
+    const issue = slotIssue(rows, r, today)
+    if (issue) issues.set(r, issue)
     for (const w of r.work) {
       const x = action(w),
         key = x.key || x.id
@@ -158,7 +198,13 @@ export function homeWork(items, rows, today, active) {
     future = []
   for (const x of items) {
     const when = reserved.get(x.key || x.id)
-    if (when && when.day > today && (!x.due || x.due >= when.day) && !(active && x.id === active))
+    if (
+      when &&
+      !issues.has(when) &&
+      when.day > today &&
+      (!x.due || x.due >= when.day) &&
+      !(active && x.id === active)
+    )
       future.push(x)
     else current.push(x)
   }
@@ -174,7 +220,7 @@ export function homeWork(items, rows, today, active) {
     const row = (x) => reserved.get(x.key || x.id)
     return orderDates(row(a), row(b))
   })
-  return { current, future, reserved }
+  return { current, future, reserved, issues }
 }
 
 export function availableWork(data, items, dates, today, { pid = '', role = 'all', budget = 0 } = {}) {
@@ -254,23 +300,13 @@ export function arrangeWork(
   }
   if (cursor < to) free.push({ start: cursor, end: to })
 
-  const limits = new Map()
-  for (const row of rows) {
-    if (row.day !== day || row.slot || row.optional) continue
-    const time = range(row).start
-    if (!time) continue
-    for (const w of row.work || []) {
-      const key = keyOfWork(w)
-      limits.set(key, Math.min(limits.get(key) ?? 1440, toMinutes(time)))
-    }
-  }
+  const limits = workLimits(rows, day)
   const entries = work
     .map((w) => {
       const item = action(w),
         key = keyOfWork(w)
-      const time = range({ time: item.liveTime || item.follow?.time }).start
-      const limit =
-        item.due === day ? Math.min(limits.get(key) ?? 1440, time ? toMinutes(time) : 1440) : 1440
+      const time = item.due === day && limitOf(w, limits)
+      const limit = time ? toMinutes(time) : 1440
       const minutes = Math.max(1, Math.round(Number(item.minutes)) || 25)
       return { key, item, minutes, limit, checked: !skipped.has(key), suggested: !!w.suggestion }
     })

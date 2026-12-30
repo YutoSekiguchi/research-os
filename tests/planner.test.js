@@ -22,6 +22,8 @@ import {
   calendarView,
   schedulingRows,
   homeWork,
+  slotIssue,
+  workDueTime,
 } from '../src/planner.js'
 
 const lead = { ...newFolder('A'), role: '筆頭' }
@@ -258,6 +260,36 @@ test('the home queue shows reserved work once and restores it if urgency changes
   assert.deepEqual(homeWork([plain, planned], rows, day, planned.id).current, [planned, plain])
   assert.deepEqual(homeWork([planned], [], day).current, [planned])
   assert.deepEqual(homeWork([planned], rows, later).current, [planned])
+})
+test('a revised deadline or meeting prompts a review without overwriting the reservation', () => {
+  const taskRef = { task: task('paper', 20) }
+  const appointment = { ...shared, work: [taskRef] }
+  const slot = {
+    id: 'slot/1',
+    day,
+    work: [taskRef],
+    slot: { start: '10:40', end: '11:00' },
+    time: '10:40–11:00',
+    kind: 'slot',
+  }
+  const before = addDays(day, -1)
+  const rows = [appointment, slot]
+  assert.equal(slotIssue(rows, slot, before), '')
+  assert.equal(workDueTime(rows, taskRef), '11:00')
+  const updated = [{ ...appointment, time: '10:55–11:55' }, slot]
+  assert.equal(slotIssue(updated, slot, before), '期限より後')
+  assert.deepEqual(homeWork([taskRef.task], updated, before).current, [taskRef.task])
+  const clash = [{ ...appointment, work: [], time: '10:50–11:10' }, slot]
+  assert.equal(slotIssue(clash, slot, before), '研究予定と重複')
+  assert.equal(slotIssue(clash, { ...slot, done: true }, before), '')
+  assert.equal(slotIssue(clash, slot, addDays(day, 1)), '')
+  assert.equal(slotIssue([slot], slot, before), '')
+  assert.equal(slot.time, '10:40–11:00')
+  assert.deepEqual(freeTime(updated, day, 20, new Date(day + 'T10:23'), '10:55'), { start: '', end: '' })
+  assert.deepEqual(freeTime([appointment], day, 20, new Date(day + 'T10:23'), '11:00'), {
+    start: '10:25',
+    end: '10:45',
+  })
 })
 test('calendar resume validates filters and drops any text or source identifiers', () => {
   const chosen = { day, mode: 'week', pid: co.id, role: 'coauthor', group: 'event' }

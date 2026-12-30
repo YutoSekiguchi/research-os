@@ -155,6 +155,35 @@ function NextAction({ s, item: x, edit, paint, slot }) {
   )
 }
 
+function SlotChanges({ issues, edit }) {
+  if (!issues.size) return null
+  const actions = [...issues].map(([row, reason]) => (
+    <button key={row.id} onClick={() => edit({ row })}>
+      <span>
+        <small>
+          {dateShort(row.day)} {row.slot.start}　{reason}
+        </small>
+        <b>{row.title}</b>
+      </span>
+      <span>
+        時間を調整 <ChevronRight size={14} />
+      </span>
+    </button>
+  ))
+  return (
+    <div className="slot-changes">
+      {issues.size > 1 ? (
+        <details>
+          <summary>見直す作業枠　{issues.size}件</summary>
+          {actions}
+        </details>
+      ) : (
+        actions
+      )}
+    </div>
+  )
+}
+
 function TopWork({ s, budget, setBudget, paint, decisions }) {
   const [selected, pick] = useState('')
   const [work, edit] = useState(null)
@@ -206,6 +235,7 @@ function TopWork({ s, budget, setBudget, paint, decisions }) {
           </button>
         </div>
       </header>
+      <SlotChanges issues={queue.issues} edit={edit} />
       {current ? (
         <NextAction
           key={keyOf(current)}

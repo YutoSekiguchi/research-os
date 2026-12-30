@@ -34,6 +34,8 @@ import {
   filterPlan,
   freeTime,
   selectedDate,
+  slotIssue,
+  workDueTime,
 } from './planner'
 import './planner.css'
 
@@ -74,7 +76,9 @@ const compactTitle = (x) => {
 export function SessionEditor({ s, request, close, saved }) {
   const { row, work, day: defaultDay, pid: defaultPid } = request
   const previous = row?.slot
-  const item = actionOf(work)
+  const linked = work || (row && s.dates.find((x) => x.id === row.id)?.work[0])
+  const item = actionOf(linked)
+  const before = workDueTime(s.dates, linked)
   const [day, setDay] = useState(previous?.day || defaultDay || s.b.today)
   const [pid, assign] = useState(
     item?.pid || row?.projects[0]?.id || defaultPid || s.d.projects[0]?.id || '',
@@ -90,9 +94,13 @@ export function SessionEditor({ s, request, close, saved }) {
       rows.filter((x) => !row?.id || x.id !== row.id),
       day,
       length,
+      new Date(),
+      day === item?.due ? before : '',
     )
   const [dirty, mark] = useState(false)
   const { start, end } = time
+  const late = item?.due && (day > item.due || (day === item.due && before && end > before))
+  const move = day > item?.due && item?.due >= s.b.today
   const conflicts = conflict(rows, day, start, end, row?.id)
   const hasProjects = !!s.d.projects.length
   const duration = () =>
@@ -192,9 +200,9 @@ export function SessionEditor({ s, request, close, saved }) {
         />
       </Field>
       {item?.due && (
-        <small>
-          締切　{dateText(item.due)}
-          {day > item.due ? '　締切後の作業枠です' : ''}
+        <small className={late ? 'red' : ''}>
+          期限　{dateText(item.due)} {before}
+          {late ? '　作業の終了が期限を過ぎています' : ''}
         </small>
       )}
       <Field label="作業日">
@@ -236,12 +244,17 @@ export function SessionEditor({ s, request, close, saved }) {
           type="button"
           disabled={!validDay(day) || checking}
           onClick={() => {
+            if (move) setDay(item.due)
             propose()
             mark(true)
           }}
         >
           <Clock3 size={15} />
-          空き時間を探す
+          {move
+            ? '期限日の空きを探す'
+            : before && day === item?.due
+              ? '期限前の空きを探す'
+              : '空き時間を探す'}
         </button>
         {duration() > 0 && <small>{duration()}分</small>}
       </div>
@@ -380,6 +393,7 @@ export function PlanWork({ s, work, reserve, showTitle = true }) {
 }
 function DayRow({ s, row: x, edit, day, scope, pid, target }) {
   const [more, setMore] = useState(false)
+  const issue = slotIssue(s.dates, x, s.b.today)
   const projects = x.projects.filter((p) => inRole(p, scope) && (!pid || p.id === pid))
   const current = projects[0]
   const all = more || projects.length < 2
@@ -408,6 +422,12 @@ function DayRow({ s, row: x, edit, day, scope, pid, target }) {
         )}
       </header>
       <h3>{x.title}</h3>
+      {issue && (
+        <button className="text-skip slot-issue" onClick={() => edit({ row: x })}>
+          <Clock3 size={14} />
+          {issue}　時間を調整
+        </button>
+      )}
       {x.endDay > x.day && (
         <small>
           {dateShort(x.day)}〜{dateShort(x.endDay)}
