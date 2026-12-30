@@ -1,0 +1,22 @@
+// Only matching recent inbox messages. Never request attachments or change flags.
+function run() {
+  const mail = Application('Mail')
+  const after = new Date(Date.now() - 21 * 86400000)
+  const result = []
+  const items = mail.inbox.messages.whose({ dateReceived: { _greaterThan: after } })()
+  for (const msg of items.slice(0, 120)) {
+    const sub = String(msg.subject() || '')
+    if (
+      !/原稿|論文|研究|発表|査読|実験|学会|校正|ゼミ|締切|提出|TAPS|CHI\b|HCI\b|WISS|proof|submission|rebuttal|paper|camera.?ready/i.test(
+        sub,
+      )
+    )
+      continue
+    result.push({
+      key: String(msg.id()),
+      time: msg.dateReceived().getTime(),
+      text: sub + '\n' + String(msg.content() || '').slice(0, 2800),
+    })
+  }
+  return JSON.stringify(result)
+}

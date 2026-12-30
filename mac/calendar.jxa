@@ -1,0 +1,29 @@
+// Read the next four weeks only when Calendar has been enabled.
+function run() {
+  const cal = Application('Calendar')
+  const now = new Date()
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const earliest = new Date(midnight.getTime() - 1000)
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 29)
+  const out = []
+  const two = (n) => ('0' + n).slice(-2)
+  for (const c of cal.calendars()) {
+    const events = c.events.whose({
+      _and: [{ startDate: { _greaterThan: earliest } }, { startDate: { _lessThan: end } }],
+    })()
+    for (const ev of events.slice(0, 160)) {
+      const d = ev.startDate()
+      if (d >= end || d < midnight || (d < now && !ev.alldayEvent())) continue
+      const title = ev.summary()
+      if (!title) continue
+      const day = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate())
+      out.push({
+        title: String(title).slice(0, 190),
+        day,
+        time: ev.alldayEvent() ? '' : two(d.getHours()) + ':' + two(d.getMinutes()),
+        key: String(ev.uid()) + '-' + day,
+      })
+    }
+  }
+  return JSON.stringify(out.slice(0, 300))
+}

@@ -1,5 +1,16 @@
 import { localDay, daysLeft, uid } from './data.js'
-export const phases = ['着想', '実験設計', '実験・収集', '分析', '執筆', '査読対応', '発表準備', '完了']
+import { validLibrary } from './library.js'
+export const phases = [
+  '着想',
+  '資料整理',
+  '実験設計',
+  '実験・収集',
+  '分析',
+  '執筆',
+  '査読対応',
+  '発表準備',
+  '完了',
+]
 export const empty = { projects: [], tasks: [], reviews: [], notes: [] }
 export const validate = (d) =>
   !!d &&
@@ -19,7 +30,7 @@ export const validate = (d) =>
           typeof x.title === 'string' &&
           (k === 'projects'
             ? Array.isArray(x.links) &&
-              x.links.every((l) => typeof l.label === 'string' && typeof l.url === 'string') &&
+              x.links.every((l) => l && typeof l.label === 'string' && typeof l.url === 'string') &&
               phases.includes(x.phase)
             : d.projects.some((p) => p.id === x.pid)) &&
           (k !== 'tasks' ||
@@ -27,7 +38,8 @@ export const validate = (d) =>
           (k !== 'notes' || (typeof x.at === 'string' && Number.isFinite(Date.parse(x.at)))) &&
           (!x.due || (typeof x.due === 'string' && Number.isFinite(Date.parse(x.due)))),
       ),
-  )
+  ) &&
+  validLibrary(d)
 export const demo = {
   projects: [
     {
@@ -201,7 +213,19 @@ export function dossier(data, project) {
     ...data.reviews
       .filter(belongs)
       .map((t) => [t.reviewer + ' ・ ' + t.state, t.title, t.answer, t.location].join('\n')),
+    '## 目標',
+    ...(project.milestones || []).map(
+      (x) =>
+        '- [' +
+        ((data.tasks.find((t) => t.checkpoint === x.id)?.done ?? x.done) ? 'x' : ' ') +
+        '] ' +
+        x.title +
+        (x.due ? '　' + x.due : ''),
+    ),
     '## 資料',
+    ...(data.library || [])
+      .filter(belongs)
+      .map((x) => '- ' + x.name + '　' + (x.versions[0].url || '第' + x.versions.length + '版')),
     ...project.links.map((l) => '- ' + l.label + ' ' + l.url),
   ].join('\n\n')
 }

@@ -69,11 +69,13 @@ export default function FileLanding({ DialogBox, Action }) {
       if (!files(e)) return
       e.preventDefault()
       reset()
+      if (e.researchHandled) return
       const list = [...e.dataTransfer.files]
+      const target = e.target?.closest?.('[data-destination]')?.dataset.destination
       if (!list.length) return
       const targets = available()
       const choices = targets.filter((t) => permits(t, list))
-      if (choices.length === 1) receivers.get(choices[0])(list)
+      if (choices.length === 1) receivers.get(choices[0])(list, target)
       else setOffer({ files: list, choices, targets })
     }
     const eventMap = {

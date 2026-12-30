@@ -114,7 +114,7 @@ export function Shortcuts({ title, items, icon: Icon, more }) {
           {img ? (
             <img src={img} alt="" width={19} height={19} />
           ) : Icon ? (
-            <Icon size={15} />
+            <Icon size={15} style={color ? { color } : undefined} />
           ) : (
             <i style={{ '--mark': color || 'var(--accent)' }} />
           )}
@@ -128,7 +128,7 @@ export function Shortcuts({ title, items, icon: Icon, more }) {
 }
 
 const names = [
-  '締切・査読・作業ログ',
+  '研究フォルダ・作業・発表資料',
   '文献検索と原稿の照合',
   '再提出と動作の比較',
   '発表と質疑の練習',
@@ -142,7 +142,10 @@ export function useEditing(active, reason, onNavigation = false) {
     if (!active) return
     const map = drafts.current
     map.set(id, { reason, onNavigation })
-    return () => map.delete(id)
+    return () => {
+      map.delete(id)
+      queueMicrotask(() => window.dispatchEvent(new Event('workspace-edit-ended')))
+    }
   }, [active, reason, onNavigation, drafts, id])
 }
 export function useFinder(factory) {
@@ -164,7 +167,7 @@ function Finder({ nav, go, close, registry, apps }) {
       type: '画面',
       action: () => go(key),
     })),
-    ...(registry.current?.() || []),
+    ...(registry.current?.(q) || []),
     {
       label: 'アプリ一覧',
       icon: LayoutGrid,
@@ -361,12 +364,12 @@ export function FileBtn({
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
   useEditing(busy, 'ファイルを読み込んでいます。')
-  const receive = async (fs) => {
+  const receive = async (fs, destination) => {
     if (!fs.length || busy || disabled) return
     setBusy(true)
     setIssue('')
     try {
-      await onFile(multiple ? fs : fs[0])
+      await onFile(multiple ? fs : fs[0], destination)
     } catch (err) {
       setIssue(formatError(err))
     } finally {
@@ -427,6 +430,7 @@ export function Dialog({
   submit,
   save = '保存',
   danger = false,
+  dirty = false,
   disabled = false,
   extra,
 }) {
@@ -441,7 +445,10 @@ export function Dialog({
       el.querySelector('[data-focus]') ||
       el.querySelector('input:not([hidden]):not([type=hidden]):not([type=file]),textarea')
     )?.focus()
-    return () => el.close()
+    return () => {
+      el.close()
+      queueMicrotask(() => window.dispatchEvent(new Event('workspace-edit-ended')))
+    }
   }, [])
   useEffect(() => {
     if (err)
@@ -450,6 +457,7 @@ export function Dialog({
       })
   }, [err])
   function edited() {
+    if (dirty) return true
     if (!submit || !r.current) return false
     return Array.from(r.current.querySelectorAll('textarea[name],input[name]')).some(
       (x) =>
@@ -587,7 +595,30 @@ export function PageHelp({ items }) {
     </div>
   )
 }
-export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
+const localSession =
+  location.hostname === '127.0.0.1' && document.querySelector('meta[name="research-session"]')?.content
+const localApps = new Set(
+  ((localSession && document.querySelector('meta[name="research-apps"]')?.content) || '').split(' '),
+)
+function appAddress(name) {
+  if (localApps.has(name)) return name === 'research-os' ? '/' : '/' + name + '/'
+  return 'https://yutosekiguchi.github.io/' + name + '/'
+}
+async function startingData(validate) {
+  if (!localSession || cfg.name === 'research-os' || !localApps.has(cfg.name)) return null
+  const r = await fetch('/private/apps/' + cfg.name, {
+    cache: 'no-store',
+    redirect: 'error',
+    credentials: 'omit',
+    headers: { 'X-Research-Session': localSession },
+  })
+  if (!r.ok) throw Error('このMacの資料にアクセスできません。')
+  const obj = await r.json()
+  if (obj.app !== cfg.name || obj.version !== 1 || (obj.data && !validate(obj.data)))
+    throw Error('初期資料の形式を確認してください。')
+  return obj.data
+}
+export function Workspace({ App, demo, empty, nav, validate, guide, privacy, portable }) {
   const [store, setStore] = useState(null),
     [compact, setCompact] = useState(preferredSide),
     [host, setHost] = useState(null),
@@ -624,7 +655,62 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     })
     timer.current = setTimeout(() => setNote(null), alert ? 8500 : 3200)
   }
+  const [peer, peerSet] = useState('')
   const drafts = useRef(new Map())
+  const reflectUpdate = useEffectEvent(async () => {
+    const prior = current.current
+    if (!prior || locked || prior.slot === 'memory' || !peer || dead.current) return
+    const pause = () =>
+      pending.current > 0 ||
+      drafts.current.size > 0 ||
+      document.querySelector('dialog[open]') ||
+      document.activeElement?.matches('input,textarea,[contenteditable=true]')
+    if (pause() || prior.secret) return
+    try {
+      const latest = await readSlot(prior.slot)
+      if (prior !== current.current || pause() || !latest || latest.cipher || dead.current) return
+      if (latest.id !== old.current) {
+        if (!validate(latest.data)) return
+        // Keep the visible view, including the project and selected tab.
+        old.current = latest.id
+        current.current = { ...prior, data: latest.data }
+        setStore(current.current)
+        setLastUndo(null)
+        setStatus('保存済み')
+        notify('別のタブで保存した変更を反映しました')
+      }
+      peerSet((v) => (v === peer ? '' : v))
+    } catch {
+      /* Keep the reload link visible. */
+    }
+  })
+  useEffect(() => {
+    const updated = (e) => {
+      if (
+        current.current &&
+        e.key === cfg.name + ':revision:' + current.current.slot &&
+        e.newValue &&
+        e.newValue !== old.current
+      )
+        peerSet(e.newValue)
+    }
+    window.addEventListener('storage', updated)
+    return () => window.removeEventListener('storage', updated)
+  }, [])
+  useEffect(() => {
+    if (!peer || locked) return
+    const tryUpdate = () => reflectUpdate()
+    tryUpdate()
+    window.addEventListener('focus', tryUpdate)
+    document.addEventListener('focusout', tryUpdate)
+    window.addEventListener('workspace-edit-ended', tryUpdate)
+    return () => {
+      window.removeEventListener('focus', tryUpdate)
+      document.removeEventListener('focusout', tryUpdate)
+      window.removeEventListener('workspace-edit-ended', tryUpdate)
+    }
+  }, [peer, locked, modal])
+
   const allowLoss = (navOnly = false) => {
     const reasons = [...drafts.current.values()]
       .filter((x) => !navOnly || x.onNavigation)
@@ -680,6 +766,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     }
     current.current = obj
     setStore(obj)
+    peerSet('')
     setLastUndo(null)
     setLocked(false)
     setModal('')
@@ -687,7 +774,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
     setNote(null)
     setStatus('')
     try {
-      localStorage.setItem(cfg.name + ':active', slot === 'memory' ? 'demo' : slot)
+      localStorage.setItem(cfg.name + ':active', slot === 'memory' ? 'personal' : slot)
     } catch {}
     drafts.current.clear()
     if (!first) go(nav[0][0])
@@ -702,6 +789,20 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       return
     }
     if (!entry && slot === 'personal') {
+      if (first) {
+        const data = await startingData(validate)
+        if (data) {
+          const snapshot = await pack(data, null)
+          try {
+            await writeSlot(slot, snapshot, '')
+          } catch (e) {
+            if (await readSlot(slot)) return load(slot, pass, first)
+            throw e
+          }
+          install(slot, data, snapshot.id, null, true)
+        } else install(slot, structuredClone(empty), '', null, true)
+        return
+      }
       setModal('create')
       return
     }
@@ -717,12 +818,17 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
   const initialize = useEffectEvent(() => {
     document.documentElement.style.setProperty('--brand', cfg.color)
     document.documentElement.dataset.product = cfg.name
-    let slot = 'demo'
+    let slot = 'personal'
     try {
-      if (localStorage.getItem(cfg.name + ':active') === 'personal') slot = 'personal'
+      // Legacy first visits defaulted to the example space. Switch the default
+      // once without changing either store, then respect explicit choices.
+      const initialized = cfg.name + ':personal-start'
+      if (localStorage.getItem(initialized) && localStorage.getItem(cfg.name + ':active') === 'demo')
+        slot = 'demo'
+      localStorage.setItem(initialized, '1')
     } catch {}
     load(slot, '', true).catch(() => {
-      install('memory', structuredClone(demo), '', null, true)
+      install('memory', structuredClone(empty), '', null, true)
       setFatal('このブラウザでは保存データを開けません。一時モードで表示しています。')
     })
   })
@@ -890,6 +996,8 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       localStorage.setItem(sideKey, next ? 'closed' : 'open')
     } catch {}
   }
+  const hasOriginals =
+    !!portable && !!store?.data?.library?.some((r) => r.versions.some((v) => v.localId))
   const display = mem ? '一時モード' : personal ? '自分用' : 'デモ'
   const start = () => switchTo('personal')
   const themePicker = (
@@ -945,7 +1053,11 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                     key={id}
                     aria-label={label}
                     aria-current={page === id ? 'page' : undefined}
-                    onClick={() => go(id)}
+                    onClick={() => {
+                      if (id === page)
+                        window.dispatchEvent(new CustomEvent('workspace-reselect', { detail: id }))
+                      go(id)
+                    }}
                   >
                     <I size={19} strokeWidth={page === id ? 2.15 : 1.8} />
                     <span>{label}</span>
@@ -1055,6 +1167,25 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             <ScrollTop />
             <main tabIndex="-1" id="content" ref={main}>
               <NetworkNote />
+              {personal && localSession && typeof store.data.sourceCaption === 'string' && (
+                <details className="source-caption">
+                  <summary>このMacで読み込んだ資料</summary>
+                  <p>{store.data.sourceCaption}</p>
+                </details>
+              )}
+              {peer && !fatal && (
+                <div className="between notice" role="status">
+                  <span>別のタブで更新されました。続ける前に最新の記録を開いてください。</span>
+                  <Btn
+                    variant="small"
+                    onClick={() => {
+                      if (!pending.current && allowLoss()) location.reload()
+                    }}
+                  >
+                    最新の記録を開く
+                  </Btn>
+                </div>
+              )}
               {fatal && (
                 <p className="notice red" role="alert">
                   {fatal}
@@ -1111,21 +1242,26 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                 className={'switch-app' + (k === cfg.name ? ' current' : '')}
                 aria-current={k === cfg.name ? 'page' : undefined}
                 key={k}
-                href={'https://yutosekiguchi.github.io/' + k + '/'}
+                href={appAddress(k)}
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 <img alt="" width={34} height={34} src={'./suite/' + k + '.svg'} />
                 <span className="grow">
                   <b>{t}</b>
-                  <small>{names[i]}</small>
+                  <small>
+                    {localSession ? (localApps.has(k) ? 'このMac　' : '公開版　') : ''}
+                    {names[i]}
+                  </small>
                 </span>
                 <ArrowUpRight size={15} />
               </a>
             ))}
           </div>
           <div className="between">
-            <small>アプリ間で作業データは自動共有されません。</small>
+            <small>
+              研究データはアプリ別に保存します。Research OSで連携を選ぶと未完了の作業を読み取れます。
+            </small>
             <Link href="https://yutosekiguchi.github.io/project-dock/apps.html">6アプリのリンク集</Link>
           </div>
         </Dialog>
@@ -1200,7 +1336,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <Field label="パスフレーズ">
             <input required name="pass" type="password" autoComplete="current-password" />
           </Field>
-          <Btn onClick={() => switchTo('demo')}>デモへ戻る</Btn>
+          <Btn onClick={() => switchTo('demo')}>デモを見る</Btn>
           <details>
             <summary>パスフレーズを忘れた場合</summary>
             <p>
@@ -1284,13 +1420,18 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             </small>
           </div>
           <div className="row">
+            {localSession && personal && (
+              <small className="local-protection">
+                このMacの初期資料と原本はブラウザ外にもあります。ブラウザの暗号化や初期化の対象は、この画面の記録だけです。
+              </small>
+            )}
             {!personal && (
               <Btn variant="primary" onClick={start}>
                 自分用に切り替え
               </Btn>
             )}
             {store.slot !== 'demo' && !store.secret && (
-              <Btn onClick={() => switchTo('demo')}>デモへ戻る</Btn>
+              <Btn onClick={() => switchTo('demo')}>デモを見る</Btn>
             )}
             {store.secret && (
               <Btn icon={Lock} onClick={() => switchTo('demo')}>
@@ -1306,6 +1447,11 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           </div>
           <hr />
           <h3>バックアップ</h3>
+          {hasOriginals && (
+            <small className="notice">
+              JSONはこのMacの原本を参照します。別の端末に持ち出す場合は「暗号化して保存」で原本を含めてください。
+            </small>
+          )}
           <div className="row">
             <Btn icon={Lock} onClick={() => setModal('protect')}>
               暗号化して保存
@@ -1353,12 +1499,30 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           submit={async (fd) => {
             const pass = fd.get('password')
             if (pass !== fd.get('verify')) throw Error('パスフレーズが一致しません。')
-            const file = await protectedFile(snapshot(), pass)
+            const output = snapshot()
+            if (portable && fd.has('originals')) output.data = await portable(output.data)
+            const file = await protectedFile(output, pass)
             download(cfg.name + '-' + localDay() + '.vault', file)
             backToData()
           }}
         >
           <p>「{display}」の現在の内容を保存します。復元にはここで決めたパスフレーズが必要です。</p>
+          {hasOriginals &&
+            (localSession ? (
+              <>
+                <label className="check">
+                  <input name="originals" type="checkbox" defaultChecked />
+                  このMacの原本も含める
+                </label>
+                <small>
+                  登録中の原本をまとめて暗号化します。資料へのリンクはリンクのまま保存します。連携先の許可は引き継ぎません。
+                </small>
+              </>
+            ) : (
+              <small className="notice">
+                Macの原本への参照が含まれています。原本を含めるにはMac版から書き出してください。
+              </small>
+            ))}
           <input
             type="text"
             hidden

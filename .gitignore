@@ -8,3 +8,9 @@ private/
 *.bak
 playwright-report/
 test-results/
+
+.research-os-personal/
+*.vault
+*.app/
+*.eml
+*.ics

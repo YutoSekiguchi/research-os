@@ -3,23 +3,28 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "研究テーマ・締切・査読対応をまとめて、次の作業から再開できる研究ノート",
+  "description": "研究フォルダに資料と記録をまとめ、メールやメモから次の作業を拾う研究ノート",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build && node src/offline-build.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "local": "node local-server.js"
   },
   "dependencies": {
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
+    "fflate": "0.8.4",
+    "ical.js": "2.2.1",
     "lucide-react": "0.577.0",
-    "papaparse": "5.7.2"
+    "papaparse": "5.7.2",
+    "pdfjs-dist": "6.5.438",
+    "postal-mime": "4.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "vite": "7.3.8"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   }
 }

@@ -1,14 +1,14 @@
 {
   "name": "Research OS",
   "short_name": "Research OS",
-  "description": "研究テーマ・締切・査読対応をまとめて、次の作業から再開できる研究ノート",
+  "description": "研究フォルダに資料と記録をまとめ、メールやメモから次の作業を拾う研究ノート",
   "lang": "ja",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f5f7f9",
-  "theme_color": "#11675b",
+  "background_color": "#fdfcf9",
+  "theme_color": "#a34220",
   "icons": [
     {
       "src": "./icon-192.png",

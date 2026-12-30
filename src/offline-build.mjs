@@ -9,7 +9,7 @@ for (const name of applicable) {
   const dir = join('node_modules', name)
   const meta = JSON.parse(fs.readFileSync(join(dir, 'package.json'), 'utf8'))
   const license = fs
-    .readFileSync(join(dir, 'LICENSE'), 'utf8')
+    .readFileSync(join(dir, name === 'postal-mime' ? 'LICENSE.txt' : 'LICENSE'), 'utf8')
     .trim()
     .replace(/[ \t]+\n/g, '\n')
   notices.push(name + ' ' + meta.version + '\n\n' + license)

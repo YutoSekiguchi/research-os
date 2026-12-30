@@ -5,6 +5,7 @@ const scope = new URL('./', location.href).href
 const script = new URL('sw.js', scope).href
 const allowed =
   import.meta.env.PROD &&
+  !document.querySelector('meta[name="research-session"]') &&
   'serviceWorker' in navigator &&
   'caches' in window &&
   new URL(scope).pathname.endsWith('/' + cfg.name + '/')

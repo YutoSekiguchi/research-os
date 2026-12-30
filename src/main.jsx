@@ -35,22 +35,19 @@ import {
   textOf,
 } from './data'
 import './app.css'
+import { Home, Projects, Extras, DeskModals, useDesk, shade } from './Studio'
+import { matchOrCreate } from './intake'
+import { current, fileKinds, portable } from './library'
+import { pageFor } from './Materials'
 import {
   Sun,
-  Sunrise,
-  ListChecks,
-  Flag,
-  Hourglass,
-  CalendarClock,
   Folder,
-  Layers3,
   Check,
   CalendarDays,
   MessageSquareText,
   BookOpen,
   Plus,
   ArrowRight,
-  ArrowLeft,
   Pencil,
   Trash2,
   Download,
@@ -73,7 +70,6 @@ import {
   asCalendar,
   schedule,
   planImport,
-  dossier,
   elapsed,
   flipTimer,
   writeSession,
@@ -82,30 +78,38 @@ import {
 } from './model.js'
 const nav = [
   ['today', '今日', Sun],
-  ['projects', '研究', Layers3],
+  ['projects', '研究', Folder],
   ['tasks', 'タスク', CalendarDays],
   ['review', '査読対応', MessageSquareText],
   ['notes', '作業ログ', BookOpen],
 ]
 const guide = [
   [
-    '研究を登録',
-    '「研究を追加」で目標、締切、関連リンクを入力します。締切から逆算したタスクも作成できます。',
+    '資料を置く',
+    '今日の画面にPDFやPowerPointをドロップできます。議事録やメール、URLもそのまま貼り付けられます。',
   ],
   [
-    '今日の作業を決める',
-    '期限が早い順に、同じ期限なら優先度・所要時間の順に表示します。丸を押して完了、タスク名で編集できます。',
+    '候補から始める',
+    '依頼・TODO・査読の指摘を拾います。「始める」で計測を開始。題名を押すと根拠を見たり、内容を調整したりできます。',
   ],
   [
-    '作業を中断するとき',
-    '作業ログに次の一手を残すと「今日」から再開できます。研究を完了にすると今日の候補から外れます。',
+    'テーマをまとめる',
+    '研究フォルダに目標と作業、資料、査読、作業ログをまとめます。略称を登録するとファイル名などから自動で振り分けます。',
   ],
-  ['査読回答をまとめる', '指摘・回答・修正箇所を対応付けて記録し、CSVで書き出せます。'],
+  [
+    '原稿とスライド',
+    '同名の資料を同じフォルダに入れると版を残して更新します。本文・発表ノートを検索でき、PDFでは左右キーでページを切り替えられます。',
+  ],
+  [
+    '取り込み設定',
+    '連携した場所は起動時や画面に戻ったときに確認します。候補は推測を含みます。期限や対応状況は元の資料を確認してください。',
+  ],
 ]
-const privacy = 'リンク先を開く場合を除き、研究データを外部に送信しません。'
+const privacy =
+  'ファイルとメモはこのブラウザに保存します。外部の連携先には、設定したときに読み取りのために接続します。'
 const states = ['未対応', '修正中', '確認待ち', '完了']
 const labels = {
-  projects: '研究',
+  projects: '研究フォルダ',
   tasks: 'タスク',
   reviews: '査読コメント',
   notes: '作業ログ',
@@ -379,8 +383,7 @@ function App() {
   const selected = project(detail)
   const active = d.projects.filter((p) => p.phase !== '完了')
   const [shown, setShown] = useState(6)
-  const colors = ['#129379', '#407cc3', '#c46a32', '#8f58c2', '#ba4778', '#247e88']
-  const markers = new Map(d.projects.map((p, i) => [p.id, colors[i % colors.length]]))
+  const markers = new Map(d.projects.map((p, i) => [p.id, shade(p, i)[1]]))
   const marker = (id) => ({ '--project': markers.get(id) || 'var(--accent)' })
   const [batch, setBatch] = useState(null)
   const loadTasks = (dropOnly = false) => (
@@ -428,10 +431,7 @@ function App() {
       done,
     })
   }
-  const pending = upcoming(d),
-    fits = pending.filter((t) => !budget || t.minutes <= budget),
-    next = fits[0]
-  const resume = next && d.notes.find((x) => x.pid === next.pid)
+  const pending = upcoming(d)
   const left = d.reviews.filter((r) => r.state !== '完了')
   useEffect(() => {
     setFilter('')
@@ -446,10 +446,6 @@ function App() {
     if (filter && !d.projects.some((x) => x.id === filter)) setFilter('')
   }, [d.projects, filter, detail, selected])
   function open(k, row = {}, pid = '') {
-    if (!d.projects.length && k !== 'projects') {
-      notify('まず研究を1つ登録しましょう')
-      k = 'projects'
-    }
     setPlan(false)
     setDue(row.due || '')
     setPhase(row.phase || phases[0])
@@ -465,7 +461,9 @@ function App() {
   function remove() {
     if (
       !confirm(
-        k === 'projects' ? '関連タスク・査読対応・作業ログも削除しますか？' : 'この記録を削除しますか？',
+        k === 'projects'
+          ? 'このフォルダと、関連する目標・資料の登録・タスク・査読対応・作業ログを削除しますか？ 元ファイルには影響しません。'
+          : 'この記録を削除しますか？',
       )
     )
       return
@@ -476,6 +474,15 @@ function App() {
     if (k === 'projects')
       for (const key of ['tasks', 'reviews', 'notes'])
         data[key] = data[key].filter((r) => r.pid !== row.id)
+    if (k === 'projects') {
+      for (const key of ['library', 'rules'])
+        if (data[key]) data[key] = data[key].filter((x) => x.pid !== row.id)
+      if (d.sources) {
+        data.sources = { ...d.sources }
+        for (const key of ['repos', 'dirs'])
+          if (d.sources[key]) data.sources[key] = d.sources[key].filter((x) => x.pid !== row.id)
+      }
+    }
     if (data.timer && !data.tasks.some((t) => t.id === data.timer.task)) data.timer = null
     set(data)
     setModal(null)
@@ -491,6 +498,15 @@ function App() {
     }
     if (k === 'projects') {
       delete obj.pid
+      if (row.goal && row.goal !== obj.goal) delete obj.goalSource
+      obj.pin = fd.has('pin')
+      obj.aliases = (fields.aliases || '')
+        .split(/[,、，\n]/)
+        .map((x) => x.trim())
+        .filter(Boolean)
+      if (d.projects.some((p) => p.title === obj.title && p.id !== obj.id))
+        throw Error('同じ名前のフォルダがあります。')
+      if (!row.id) obj.created = new Date().toISOString()
       obj.links = fields.links
         .split('\n')
         .filter((x) => x.trim())
@@ -520,6 +536,11 @@ function App() {
       ...d,
       [k]: replaceBy(d[k], obj),
     }
+    if (k !== 'projects' && !d.projects.length) {
+      const { p, projects } = matchOrCreate(d)
+      obj.pid = p.id
+      data.projects = projects
+    }
     if (k === 'tasks' && obj.done !== !!row.done) {
       data.notes = obj.done
         ? [
@@ -548,7 +569,7 @@ function App() {
         id: uid(),
         title: fields.nextTask,
         pid: obj.pid,
-        due: fields.nextDue || localDay(1),
+        due: fields.nextDue || '',
         minutes: 30,
         done: false,
         star: true,
@@ -565,7 +586,8 @@ function App() {
       setDay('')
       setWeek(0)
     }
-    if (k === 'projects' && page === 'projects') setDetail(obj.id)
+    if (k === 'projects' && (page === 'projects' || !row.id))
+      desk.visit(obj.id, row.id && detail === obj.id ? desk.startTab : 'overview')
     if (k !== 'projects' && filter && obj.pid !== filter) setFilter('')
     if (k === 'tasks' && show === 'done' && !obj.done) setShow('open')
   }
@@ -610,6 +632,13 @@ function App() {
             <span>{t.minutes}分</span>
             {t.due && <time dateTime={t.due}>{dateText(t.due)}</time>}
           </small>
+          {t.link ? (
+            <Link href={t.link}>{t.source || '元の資料'}を開く</Link>
+          ) : t.fromRecord && d.library?.some((r) => r.id === t.fromRecord) ? (
+            <button className="link" onClick={() => desk.view(t.fromRecord)}>
+              元の資料を開く
+            </button>
+          ) : null}
         </div>
         {!t.done && !focus && (
           <Btn
@@ -620,7 +649,7 @@ function App() {
             onClick={() => startTime(t)}
           />
         )}
-        {!t.done && dueBadge(t.due)}
+        {!t.done && t.due && dueBadge(t.due)}
       </div>
     )
   }
@@ -681,12 +710,11 @@ function App() {
     </div>
   )
   const start = (
-    <Blank
-      welcome
-      title="最初の研究を登録しましょう"
-      note="研究名だけでも始められます。目標と締切は後から編集できます。"
-    >
-      {action('projects')}
+    <Blank title="資料やメモから始められます" note="研究の名前が決まっていなくても記録できます。">
+      <div className="row">
+        <Btn onClick={() => go('today')}>今日の画面へ</Btn>
+        {action('projects', 'フォルダを作る')}
+      </div>
     </Blank>
   )
   const no = (
@@ -712,27 +740,17 @@ function App() {
               </Btn>
             </div>
             <p className="pre log">{r.title}</p>
+            {r.record && d.library?.some((x) => x.id === r.record) && (
+              <button className="link" onClick={() => desk.view(r.record, r.page || 1, r.version)}>
+                記録した資料を開く{r.page ? '　p. ' + r.page : ''}
+              </button>
+            )}
           </article>
         ))}
       </div>
     ) : (
       <p className="muted">次回やることを残しておきましょう。</p>
     )
-  const progs = (p) => {
-    const tasks = d.tasks.filter((t) => t.pid === p.id)
-    const n = tasks.filter((t) => t.done).length
-    return (
-      <div className="stack compact p-progress" style={marker(p.id)}>
-        <div className="between">
-          <small>
-            {p.venue || '投稿先未定'} ・ {dateText(p.due)}
-          </small>
-          <small>{tasks.length ? n + ' / ' + tasks.length + ' 完了' : 'タスク未登録'}</small>
-        </div>
-        <Meter value={n} max={tasks.length} label={p.title + ' の進捗'} />
-      </div>
-    )
-  }
   const reviews = (rows) =>
     rows.length ? (
       <div className="list">
@@ -782,12 +800,135 @@ function App() {
     } else setDetail(id)
     window.scrollTo(0, 0)
   }
-  useFinder(() => [
+  const desk = useDesk({ jump, open, selected, task, done, notes, reviews })
+  const weekPanel = (
+    <Section
+      title={week === 0 ? '今日からの7日間' : dateText(dates[0]) + ' から'}
+      actions={
+        <>
+          <Btn
+            aria-label="前の週"
+            variant="ghost icon"
+            icon={ChevronLeft}
+            onClick={() => {
+              setWeek(week - 1)
+              setDay('')
+            }}
+          />
+          <Btn
+            variant="small"
+            onClick={() => {
+              setWeek(0)
+              setDay('')
+            }}
+          >
+            今日へ
+          </Btn>
+          <Btn
+            aria-label="次の週"
+            variant="ghost icon"
+            icon={ChevronRight}
+            onClick={() => {
+              setWeek(week + 1)
+              setDay('')
+            }}
+          />
+        </>
+      }
+    >
+      <div className="daystrip">
+        {dates.map((dt) => {
+          const items = byDay.get(dt) || []
+          const count = items.length
+          const dow = new Date(dt + 'T12:00').getDay()
+          return (
+            <button
+              key={dt}
+              aria-pressed={dt === day}
+              aria-label={dateText(dt) + ' ' + count + '件'}
+              aria-current={localDay() === dt ? 'date' : undefined}
+              className={
+                day === dt
+                  ? 'active'
+                  : localDay() === dt
+                    ? 'today'
+                    : dow === 0
+                      ? 'sunday'
+                      : dow === 6
+                        ? 'saturday'
+                        : ''
+              }
+              onClick={() => setDay(day === dt ? '' : dt)}
+            >
+              <small>{'日月火水木金土'[dow]}</small>
+              <b>
+                {dt.endsWith('-01') ? (
+                  <>
+                    <em>{Number(dt.slice(5, 7))}/</em>1
+                  </>
+                ) : (
+                  Number(dt.slice(-2))
+                )}
+              </b>
+              <span className="date-marks" aria-hidden>
+                {items.slice(0, 3).map((t) => (
+                  <i key={t.id} style={marker(t.pid)} />
+                ))}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div
+        className="between"
+        style={{
+          margin: '16px 0',
+        }}
+      >
+        <h3>
+          {day ? dateText(day) : week ? 'この7日間のタスク' : '未完了のタスク'}{' '}
+          <small>{filtered.length}件</small>
+        </h3>
+        <Btn variant="ghost small" onClick={() => (day ? setDay('') : go('tasks'))}>
+          {day ? '絞り込み解除' : '一覧へ'} <ArrowRight size={15} />
+        </Btn>
+      </div>
+      <div className="list">
+        {filtered.length ? (
+          filtered.slice(0, shown).map(task)
+        ) : (
+          <p className="muted">予定はありません。</p>
+        )}
+      </div>
+      {filtered.length > shown && (
+        <Btn variant="soft block" onClick={() => setShown(shown + 10)}>
+          さらに{Math.min(filtered.length - shown, 10)}件を表示
+        </Btn>
+      )}
+    </Section>
+  )
+  useFinder((q = '') => [
+    { label: 'メモを残す', type: '追加', action: () => desk.capture() },
+    { label: '資料のリンクを登録', type: '追加', action: () => desk.capture('link') },
+    { label: '取り込み設定', type: '連携', action: desk.connect },
+    { label: '研究フォルダを作る', type: '追加', action: () => open('projects') },
+    ...desk.records.map((r) => ({
+      label: r.name,
+      type: fileKinds[r.kind],
+      text: [project(r.pid)?.title, ...current(r).pages, ...(current(r).notes || [])].join(' '),
+      action: () => desk.view(r.id, pageFor(r, q) || 1),
+    })),
+    ...desk.items.map((item) => ({
+      label: item.title,
+      type: '候補',
+      text: item.why,
+      action: () => desk.act(item, 'edit'),
+    })),
     ...d.projects.map((p) => ({
       label: p.title,
       type: '研究',
       text: p.venue + ' ' + p.goal,
-      action: () => jump(p.id),
+      action: () => desk.visit(p.id),
     })),
     ...d.tasks.map((t) => ({
       label: t.title,
@@ -810,19 +951,19 @@ function App() {
   return (
     <>
       <Shortcuts
-        title="進行中の研究"
+        title="研究フォルダ"
+        icon={Folder}
         items={active.map((p) => ({
           label: p.title,
-          action: () => jump(p.id),
+          action: () => desk.visit(p.id),
           selected: p.id === detail,
           color: markers.get(p.id),
         }))}
         more={() => {
-          setDetail('')
-          go('projects')
+          desk.visit('')
         }}
       />
-      {page === 'today' && loadTasks(true)}
+
       {batch !== null && (
         <BatchTasks
           defaultProject={filter || active[0]?.id || d.projects[0]?.id}
@@ -916,417 +1057,9 @@ function App() {
           <small>キャンセルすると、タイマーは一時停止のまま残ります。</small>
         </Dialog>
       )}
-      {page === 'today' && (
-        <>
-          <Heading
-            title="今日の研究"
-            eyebrow={
-              <>
-                <Sunrise size={17} />
-                {dateText(localDay())}
-              </>
-            }
-            note={
-              d.projects.length > 0 && (
-                <span className="today-totals">
-                  <span>
-                    <Layers3 size={15} />
-                    進行中 {active.length}件
-                  </span>
-                  <span>
-                    <ListChecks size={15} />
-                    今日まで {pending.filter((t) => daysLeft(t.due) <= 0).length}件
-                  </span>
-                  <span>
-                    <MessageSquareText size={15} />
-                    査読対応 {left.length}件
-                  </span>
-                </span>
-              )
-            }
-          >
-            {!d.projects.length ? null : (
-              <>
-                <Btn icon={NotebookPen} onClick={() => open('notes')}>
-                  ログを残す
-                </Btn>
-                {action('tasks')}
-              </>
-            )}
-          </Heading>
-          {!d.projects.length ? (
-            <Section>{start}</Section>
-          ) : (
-            <div className="cols">
-              <div className="stack">
-                <section
-                  className={
-                    next && (next.title.length > 17 || project(next.pid)?.title.length > 21)
-                      ? 'hero next-task long-copy'
-                      : 'hero next-task'
-                  }
-                >
-                  <div className="task-heading">
-                    <span className="row tight">
-                      <Flag size={15} />
-                      {budget ? '時間内にできる作業' : '次に取り組むこと'}
-                    </span>
-                    <label className="budget-select" title="使える時間">
-                      <Hourglass size={14} aria-hidden />
-                      <select
-                        aria-label="使える時間"
-                        value={budget}
-                        onChange={(e) => setBudget(+e.target.value)}
-                      >
-                        <option value={0}>時間指定なし</option>
-                        {[15, 30, 45, 60, 90].map((n) => (
-                          <option key={n} value={n}>
-                            {n}分以内
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <div className="next-copy" aria-live="polite">
-                    {next ? (
-                      <>
-                        <h2>{next.title}</h2>
-                        <button className="open-topic" onClick={() => jump(next.pid)}>
-                          <Folder size={14} />
-                          <span>{project(next.pid)?.title}</span>
-                          <ArrowRight size={14} />
-                        </button>
-                        <div className="row next-meta">
-                          <span>
-                            <Timer size={15} />
-                            目安 {next.minutes}分
-                          </span>
-                          <span>
-                            <CalendarClock size={15} />
-                            {next.due ? '期限 ' + countdown(next.due) : '期限なし'}
-                          </span>
-                          <span>候補 {fits.length}件</span>
-                        </div>
-                      </>
-                    ) : (
-                      <h2>
-                        {pending.length
-                          ? 'この時間に収まるタスクはありません'
-                          : '予定していた作業は完了です'}
-                      </h2>
-                    )}
-                  </div>
-                  {next ? (
-                    <div className="row next-actions">
-                      {!focus && (
-                        <Btn icon={Play} onClick={() => startTime(next)}>
-                          計測する
-                        </Btn>
-                      )}
-                      <Btn icon={Check} className={focus ? '' : 'outline'} onClick={() => done(next)}>
-                        完了にする
-                      </Btn>
-                      <Btn
-                        icon={Pencil}
-                        className="adjust"
-                        onClick={() => open('tasks', next)}
-                        title="タスクを調整"
-                        aria-label="調整"
-                      >
-                        <span>調整</span>
-                      </Btn>
-                    </div>
-                  ) : pending.length ? (
-                    <Btn onClick={() => setBudget(0)}>時間の条件を外す</Btn>
-                  ) : (
-                    <Btn onClick={() => open('tasks')}>新しいタスクを作成</Btn>
-                  )}
-                </section>
-                <Section
-                  title={week === 0 ? '今日からの7日間' : dateText(dates[0]) + ' から'}
-                  actions={
-                    <>
-                      <Btn
-                        aria-label="前の週"
-                        variant="ghost icon"
-                        icon={ChevronLeft}
-                        onClick={() => {
-                          setWeek(week - 1)
-                          setDay('')
-                        }}
-                      />
-                      <Btn
-                        variant="small"
-                        onClick={() => {
-                          setWeek(0)
-                          setDay('')
-                        }}
-                      >
-                        今日へ
-                      </Btn>
-                      <Btn
-                        aria-label="次の週"
-                        variant="ghost icon"
-                        icon={ChevronRight}
-                        onClick={() => {
-                          setWeek(week + 1)
-                          setDay('')
-                        }}
-                      />
-                    </>
-                  }
-                >
-                  <div className="daystrip">
-                    {dates.map((dt) => {
-                      const items = byDay.get(dt) || []
-                      const count = items.length
-                      const dow = new Date(dt + 'T12:00').getDay()
-                      return (
-                        <button
-                          key={dt}
-                          aria-pressed={dt === day}
-                          aria-label={dateText(dt) + ' ' + count + '件'}
-                          aria-current={localDay() === dt ? 'date' : undefined}
-                          className={
-                            day === dt
-                              ? 'active'
-                              : localDay() === dt
-                                ? 'today'
-                                : dow === 0
-                                  ? 'sunday'
-                                  : dow === 6
-                                    ? 'saturday'
-                                    : ''
-                          }
-                          onClick={() => setDay(day === dt ? '' : dt)}
-                        >
-                          <small>{'日月火水木金土'[dow]}</small>
-                          <b>
-                            {dt.endsWith('-01') ? (
-                              <>
-                                <em>{Number(dt.slice(5, 7))}/</em>1
-                              </>
-                            ) : (
-                              Number(dt.slice(-2))
-                            )}
-                          </b>
-                          <span className="date-marks" aria-hidden>
-                            {items.slice(0, 3).map((t) => (
-                              <i key={t.id} style={marker(t.pid)} />
-                            ))}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <div
-                    className="between"
-                    style={{
-                      margin: '16px 0',
-                    }}
-                  >
-                    <h3>
-                      {day ? dateText(day) : week ? 'この7日間のタスク' : '未完了のタスク'}{' '}
-                      <small>{filtered.length}件</small>
-                    </h3>
-                    <Btn variant="ghost small" onClick={() => (day ? setDay('') : go('tasks'))}>
-                      {day ? '絞り込み解除' : '一覧へ'} <ArrowRight size={15} />
-                    </Btn>
-                  </div>
-                  <div className="list">
-                    {filtered.length ? (
-                      filtered.slice(0, shown).map(task)
-                    ) : (
-                      <p className="muted">予定はありません。</p>
-                    )}
-                  </div>
-                  {filtered.length > shown && (
-                    <Btn variant="soft block" onClick={() => setShown(shown + 10)}>
-                      さらに{Math.min(filtered.length - shown, 10)}件を表示
-                    </Btn>
-                  )}
-                </Section>
-              </div>
-              <div className="stack">
-                <Section
-                  className="due-list"
-                  title={
-                    <span className="row tight">
-                      <Flag size={17} />
-                      研究の締切
-                    </span>
-                  }
-                  actions={
-                    <Btn
-                      variant="ghost icon"
-                      aria-label="研究を追加"
-                      icon={Plus}
-                      onClick={() => open('projects')}
-                    />
-                  }
-                >
-                  <div className="list">
-                    {active.length ? (
-                      [...active]
-                        .sort((a, b) => daysLeft(a.due) - daysLeft(b.due))
-                        .map((p) => (
-                          <div className="stack compact" key={p.id} style={marker(p.id)}>
-                            <div className="between">
-                              <button className="task-name grow" onClick={() => jump(p.id)}>
-                                <i className="p-dot" />
-                                {p.title}
-                              </button>
-                              {dueBadge(p.due)}
-                            </div>
-                            {progs(p)}
-                          </div>
-                        ))
-                    ) : (
-                      <p className="muted">進行中の研究はありません</p>
-                    )}
-                  </div>
-                </Section>
-                <Section
-                  className="resume-note"
-                  title={
-                    <span className="row tight">
-                      <NotebookPen size={17} />
-                      前回のメモ
-                    </span>
-                  }
-                  actions={
-                    <Btn variant="ghost small" onClick={() => go('notes')}>
-                      ログ一覧
-                    </Btn>
-                  }
-                >
-                  {notes(resume ? [resume] : d.notes.slice(0, 1))}
-                  {(resume || d.notes.length > 0) && (
-                    <Btn
-                      variant="soft block"
-                      style={{
-                        marginTop: 14,
-                      }}
-                      onClick={() => jump((resume || d.notes[0]).pid)}
-                    >
-                      研究の続きへ
-                      <ArrowRight size={16} />
-                    </Btn>
-                  )}
-                </Section>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-      {page === 'projects' && (
-        <>
-          {!selected ? (
-            <>
-              <Heading title="研究一覧" note="研究ごとに作業・関連資料・査読対応をまとめます。">
-                {action('projects')}
-              </Heading>
-              {!d.projects.length ? (
-                start
-              ) : (
-                <div className="cards">
-                  {d.projects.map((p) => (
-                    <button
-                      key={p.id}
-                      style={marker(p.id)}
-                      className="panel project-tile"
-                      onClick={() => jump(p.id)}
-                    >
-                      <div className="between">
-                        <span className="row tight">
-                          <Folder size={18} />
-                          <Tag>{p.phase}</Tag>
-                        </span>
-                        {dueBadge(p.due)}
-                      </div>
-                      <h2>
-                        {p.title} <ArrowRight size={17} />
-                      </h2>
-                      <p className="muted grow">{p.goal || '目標を追加しましょう'}</p>
-                      {progs(p)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <Btn icon={ArrowLeft} variant="ghost" onClick={() => setDetail('')}>
-                研究一覧
-              </Btn>
-              <Heading
-                title={selected.title}
-                eyebrow={selected.phase + ' ・ ' + (selected.venue || '投稿先未定')}
-                note={selected.goal}
-              >
-                <Btn
-                  icon={Download}
-                  onClick={() => download(selected.title + '-進捗.md', dossier(d, selected))}
-                >
-                  進捗を保存
-                </Btn>
-                <Btn icon={Pencil} onClick={() => open('projects', selected)}>
-                  研究を編集
-                </Btn>
-                {action('tasks')}
-              </Heading>
-              <div className="cols">
-                <div className="stack">
-                  <Section title="タスク">
-                    <div className="list">
-                      {d.tasks.some((t) => t.pid === detail) ? (
-                        d.tasks.filter((t) => t.pid === detail).map(task)
-                      ) : (
-                        <p className="muted">研究の編集から、締切に合わせたタスクを提案できます。</p>
-                      )}
-                    </div>
-                  </Section>
-                  <Section
-                    title="査読対応"
-                    actions={
-                      <Btn icon={Plus} variant="small" onClick={() => open('reviews')}>
-                        追加
-                      </Btn>
-                    }
-                  >
-                    {reviews(d.reviews.filter((r) => r.pid === detail))}
-                  </Section>
-                </div>
-                <div className="stack">
-                  <Section title="進捗と関連資料" actions={dueBadge(selected.due)}>
-                    <div className="stack">
-                      {progs(selected)}
-                      {selected.links.map((l, i) => (
-                        <Link key={i} href={l.url}>
-                          {l.label}
-                        </Link>
-                      ))}
-                      <Btn icon={Plus} onClick={() => open('projects', selected)}>
-                        リンクを追加
-                      </Btn>
-                    </div>
-                  </Section>
-                  <Section
-                    title="作業ログ"
-                    actions={
-                      <Btn icon={Plus} variant="small" onClick={() => open('notes')}>
-                        記録
-                      </Btn>
-                    }
-                  >
-                    {notes(d.notes.filter((r) => r.pid === detail))}
-                  </Section>
-                </div>
-              </div>
-            </>
-          )}
-        </>
-      )}
+      <DeskModals s={desk} />
+      {page === 'today' && <Home s={desk} weekPanel={weekPanel} budget={budget} setBudget={setBudget} />}
+      {page === 'projects' && <Projects s={desk} />}
       {page === 'tasks' && (
         <>
           <Heading title="タスク" note="期限・研究ごとに作業を整理します。">
@@ -1335,7 +1068,7 @@ function App() {
             <Btn disabled={!d.projects.length} icon={CalendarPlus} onClick={exportTasks}>
               予定を書き出す
             </Btn>
-            {!!d.projects.length && action('tasks')}
+            {action('tasks')}
           </Heading>
           <Section className="stack">
             {!d.projects.length ? (
@@ -1428,7 +1161,7 @@ function App() {
             )
           }
         >
-          {k !== 'projects' && (
+          {k !== 'projects' && d.projects.length > 0 && (
             <Field label="研究">
               <select name="pid" defaultValue={row.pid} required>
                 {d.projects.map((r) => (
@@ -1442,7 +1175,7 @@ function App() {
           <Field
             label={
               {
-                projects: '研究名',
+                projects: 'フォルダ名',
                 notes: '進んだこと・次にやること',
                 tasks: '作業内容',
                 reviews: '査読コメント',
@@ -1479,6 +1212,7 @@ function App() {
               <Field label="目標">
                 <textarea name="goal" defaultValue={row.goal} />
               </Field>
+              <Extras row={row} />
               <Field label="関連リンク" hint="1行に1件。資料名 | https://... またはURLのみ">
                 <textarea
                   name="links"
@@ -1520,9 +1254,9 @@ function App() {
             <>
               <div className="grid2">
                 <Field label="期限">
-                  <input type="date" name="due" defaultValue={row.due ?? localDay()} />
+                  <input type="date" name="due" defaultValue={row.due || ''} />
                 </Field>
-                <Field label="所要時間（分）">
+                <Field label="所要時間の目安（分）">
                   <input
                     type="number"
                     name="minutes"
@@ -1551,7 +1285,7 @@ function App() {
                 <input name="nextTask" placeholder="例　図2の軸ラベルを整える" />
               </Field>
               <Field label="次の作業の期限">
-                <input type="date" name="nextDue" defaultValue={localDay(1)} />
+                <input type="date" name="nextDue" />
               </Field>
             </div>
           )}
@@ -1593,6 +1327,7 @@ createRoot(document.getElementById('root')).render(
         nav,
         guide,
         privacy,
+        portable,
       }}
     />
   </Boundary>,

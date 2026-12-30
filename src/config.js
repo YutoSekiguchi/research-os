@@ -1,8 +1,8 @@
 export default {
   name: 'research-os',
   title: 'Research OS',
-  description: '研究テーマ・締切・査読対応をまとめて、次の作業から再開できる研究ノート',
-  color: '#11675b',
+  description: '研究フォルダに資料と記録をまとめ、メールやメモから次の作業を拾う研究ノート',
+  color: '#a34220',
   apps: [
     ['research-os', 'Research OS'],
     ['paper-radar', 'Paper Radar'],

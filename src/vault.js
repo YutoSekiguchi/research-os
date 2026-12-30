@@ -22,7 +22,14 @@ export async function writeSlot(key, value, expected) {
     const tx = db.transaction('data', 'readwrite')
     const s = tx.objectStore('data')
     const r = s.get(key)
-    tx.oncomplete = () => ok()
+    tx.oncomplete = () => {
+      // No user data is broadcast. Other open tabs read a committed revision
+      // from the same origin and still honor their own lock/draft state.
+      try {
+        localStorage.setItem(config.name + ':revision:' + key, value?.id || 'deleted')
+      } catch {}
+      ok()
+    }
     tx.onerror = () => no(tx.error)
     tx.onabort = () => no(Error('保存が中断されました。'))
     r.onsuccess = () => {
