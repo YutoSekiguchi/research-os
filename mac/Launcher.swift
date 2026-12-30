@@ -22,12 +22,34 @@ private func projectURL() -> URL? {
     }
 }
 
+private struct Topic: Decodable {
+    let id: String
+    let title: String
+    let group: String?
+}
+private struct TopicIndex: Decodable {
+    let folders: [Topic]
+}
+private func readTopics(_ file: URL) -> [Topic] {
+    guard file.resolvingSymlinksInPath().path == file.standardizedFileURL.path,
+          let info = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+          info.isRegularFile == true, let size = info.fileSize, size < 12_000_000,
+          let data = try? Data(contentsOf: file),
+          let index = try? JSONDecoder().decode(TopicIndex.self, from: data) else { return [] }
+    return index.folders.prefix(200).filter {
+        !$0.title.isEmpty && $0.id.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil
+    }
+}
+
 final class LibraryLauncher: NSObject, NSApplicationDelegate {
     private var server: Process?
     private var serverPipe: Pipe?
     private var button: NSStatusItem?
     private var stopped = false
-    private var ready = false
+    private let progress = NSMenuItem(title:"Research OS を準備中…",action:nil,keyEquivalent:"")
+    private var topicItem: NSMenuItem?
+    private var checking = false
+    private var pendingRoute: String?
     private var project: URL?
     private var launchCount = 0
 
@@ -39,7 +61,6 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
     private func addResearchMenu(to menu:NSMenu,root:URL) {
         let parent=root.deletingLastPathComponent()
         let library=parent.appendingPathComponent("研究フォルダ",isDirectory:true)
-        let file=parent.appendingPathComponent(".research-os-personal/catalog.json")
         let backup=library.appendingPathComponent("00 研究一覧.html")
         if manager.fileExists(atPath:library.path),library.resolvingSymlinksInPath().path==library.standardizedFileURL.path {
             let open=menuItem("Finderで研究フォルダを開く",#selector(openLocal(_:)),"f")
@@ -51,18 +72,29 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
                 menu.addItem(search)
             }
         }
-        guard file.resolvingSymlinksInPath().path==file.standardizedFileURL.path,
-              let info=try? file.resourceValues(forKeys:[.fileSizeKey]),let size=info.fileSize,size<12_000_000,
-              let data=try? Data(contentsOf:file),
-              let index=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-              let folders=index["folders"] as? [[String:Any]],!folders.isEmpty else {return}
-        let all=NSMenuItem(title:"テーマから開く",action:nil,keyEquivalent:"")
+        let item=NSMenuItem(title:"テーマから開く",action:nil,keyEquivalent:"")
+        item.isHidden=true
+        topicItem=item
+        menu.addItem(item)
+    }
+    // Opening a file in Documents can wait for macOS consent or iCloud.
+    // This optional index must never delay the menu or the local service.
+    private func loadTopics(){
+        guard let root=project, let item=topicItem else {return}
+        topicItem=nil
+        let file=root.deletingLastPathComponent().appendingPathComponent(".research-os-personal/catalog.json")
+        DispatchQueue.global(qos:.utility).async {
+            let folders=readTopics(file)
+            DispatchQueue.main.async {
+                if !self.stopped { self.setTopics(folders,on:item) }
+            }
+        }
+    }
+    private func setTopics(_ folders:[Topic],on all:NSMenuItem){
         let topics=NSMenu()
         var children:[String:NSMenu]=[:]
-        for folder in folders.prefix(200) {
-            guard let id=folder["id"] as? String,let title=folder["title"] as? String,
-                  !title.isEmpty,id.range(of:"^[a-zA-Z0-9_-]{1,100}$",options:.regularExpression) != nil else {continue}
-            let group=(folder["group"] as? String) ?? "未分類"
+        for folder in folders {
+            let group=folder.group ?? "未分類"
             if children[group]==nil {
                 let item=NSMenuItem(title:group,action:nil,keyEquivalent:"")
                 let child=NSMenu()
@@ -70,13 +102,13 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
                 item.submenu=child
                 topics.addItem(item)
             }
-            let item=menuItem(String(title.prefix(52)),#selector(openTopic(_:)))
-            item.representedObject=id
+            let item=menuItem(String(folder.title.prefix(52)),#selector(openTopic(_:)))
+            item.representedObject=folder.id
             children[group]?.addItem(item)
         }
         if topics.numberOfItems>0 {
             all.submenu=topics
-            menu.addItem(all)
+            all.isHidden=false
         }
     }
     private func makeMenu() {
@@ -86,6 +118,7 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         status.button?.title=" 研究"
         status.button?.toolTip="Research OS"
         let menu=NSMenu()
+        menu.addItem(progress)
         menu.addItem(menuItem("今日の研究を開く",#selector(openDesk),"o"))
         menu.addItem(menuItem("作業机を開く",#selector(openWriting),"w"))
         menu.addItem(menuItem("研究の予定",#selector(openPlanner),"d"))
@@ -154,7 +187,15 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         guard let root=project else {error("research-os フォルダと docs を確認してください。");return}
         UserDefaults.standard.set(root,forKey:"workspace")
         makeMenu()
-        start()
+        connect(CommandLine.arguments.contains("--quiet") ? nil : "/")
+    }
+    private func connect(_ route:String?) {
+        guard !stopped else {return}
+        pendingRoute=route
+        if checking {return}
+        checking=true
+        launchCount=0
+        verify()
     }
     private func start(){
         guard let root=project,let node=executable() else {error("Node.js 22.13 以降が必要です。");return}
@@ -174,7 +215,6 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
             try child.run()
             server=child
             serverPipe=input
-            launchCount=0
             verify()
         } catch {
             self.error("サーバーを起動できませんでした。Node.js とプロジェクトの場所を確認してください。")
@@ -189,23 +229,44 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
         let check=base.appendingPathComponent("health")
         session.dataTask(with:check){data,response,_ in
             let json=data.flatMap{try? JSONSerialization.jsonObject(with:$0)} as? [String:Any]
-            let isReady=response?.url==check && (json?["app"] as? String)=="research-os"
+            let isReady=response?.url==check && (response as? HTTPURLResponse)?.statusCode==200
+                && (json?["app"] as? String)=="research-os"
             DispatchQueue.main.async{
+                guard !self.stopped else {return}
                 if isReady {
-                    self.ready = true
-                    if !CommandLine.arguments.contains("--quiet") { self.openDesk() }
+                    self.checking=false
+                    self.progress.isHidden=true
+                    self.loadTopics()
+                    if let route=self.pendingRoute, let url=URL(string:route,relativeTo:base) {
+                        self.pendingRoute=nil
+                        NSWorkspace.shared.open(url.absoluteURL)
+                    }
                     return
                 }
                 self.launchCount+=1
-                if self.launchCount>=24 {self.error("ポート5361と research-os フォルダを確認してください。");return}
-                DispatchQueue.main.asyncAfter(deadline:.now()+0.18){self.verify()}
+                self.progress.isHidden=false
+                if self.launchCount==1 && self.server?.isRunning != true {
+                    self.progress.title="Research OS を準備中…"
+                    self.start()
+                    return
+                }
+                if self.launchCount>=12 {
+                    if self.server?.isRunning != true {
+                        self.progress.title="起動に失敗しました。メニューから再試行できます"
+                        self.checking=false
+                        self.pendingRoute=nil
+                        return
+                    }
+                    self.progress.title="起動中です。書類へのアクセス確認があればご確認ください"
+                }
+                let delay=self.launchCount<12 ? 0.18 : 2.0
+                DispatchQueue.main.asyncAfter(deadline:.now()+delay){self.verify()}
             }
         }.resume()
         session.finishTasksAndInvalidate()
     }
     private func show(_ route:String){
-        guard ready,!stopped,let url=URL(string:route,relativeTo:base) else {return}
-        NSWorkspace.shared.open(url.absoluteURL)
+        connect(route)
     }
     @objc func openLocal(_ item:NSMenuItem){
         if let url=item.representedObject as? URL,url.isFileURL,url.resolvingSymlinksInPath().path==url.standardizedFileURL.path {
@@ -240,6 +301,12 @@ final class LibraryLauncher: NSObject, NSApplicationDelegate {
 if CommandLine.arguments.contains("--check"){
     print("Research OS | node",executable() != nil,"| workspace",projectURL() != nil)
     exit(executable() != nil && projectURL() != nil ? 0 : 1)
+}
+if CommandLine.arguments.contains("--check-topics"), let root=projectURL() {
+    let file=root.deletingLastPathComponent().appendingPathComponent(".research-os-personal/catalog.json")
+    let rows=readTopics(file)
+    print("Folders:", rows.count, "Groups:", Set(rows.map { $0.group ?? "未分類" }).count)
+    exit(0)
 }
 let app=NSApplication.shared
 let delegate=LibraryLauncher()

@@ -6,11 +6,12 @@
   <key>CFBundleDisplayName</key><string>Research OS</string>
   <key>CFBundleIdentifier</key><string>io.github.yutosekiguchi.research-os.launcher</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.4.1</string>
-  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleShortVersionString</key><string>1.4.2</string>
+  <key>CFBundleVersion</key><string>7</string>
   <key>CFBundleIconFile</key><string>ResearchOS.icns</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>このフォルダに保存した研究資料と設定を読み込み、Research OSとテーマ別メニューを表示します。</string>
   <key>NSAppleEventsUsageDescription</key><string>取り込み設定で許可した場合、メールやカレンダーから研究に関する作業を読み取ります。</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
