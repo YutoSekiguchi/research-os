@@ -21,6 +21,7 @@ import cfg from './config'
 import { textOf, localDay, uid, download, parseRecord, formatError, safeURL } from './data'
 import { readSlot, writeSlot, pack, derive, unlock, protectedFile, openProtected } from './vault'
 import { OfflineSettings, NetworkNote } from './offline'
+import FileLanding, { receivers } from './drop'
 import './style.css'
 const Context = createContext()
 const names = [
@@ -229,6 +230,7 @@ export function Meter({ value = 0, max = 100, label = '進捗' }) {
 }
 export function FileBtn({
   onFile,
+  dropOnly = false,
   accept,
   multiple = false,
   children,
@@ -240,6 +242,23 @@ export function FileBtn({
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
   useEditing(busy, 'ファイルを読み込んでいます。')
+  const receive = async (fs) => {
+    if (!fs.length || busy || disabled) return
+    setBusy(true)
+    setIssue('')
+    try {
+      await onFile(multiple ? fs : fs[0])
+    } catch (err) {
+      setIssue(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  React.useLayoutEffect(() => {
+    const el = ref.current
+    receivers.set(el, receive)
+    return () => receivers.delete(el)
+  })
   return (
     <>
       <input
@@ -248,24 +267,30 @@ export function FileBtn({
         hidden
         multiple={multiple}
         accept={accept}
-        onChange={async (e) => {
+        data-receive={typeof children === 'string' ? children : 'ファイルの読み込み'}
+        disabled={busy || disabled}
+        onChange={(e) => {
           const fs = Array.from(e.currentTarget.files)
-          e.target.value = ''
-          if (!fs.length) return
-          setBusy(true)
-          setIssue('')
-          try {
-            await onFile(multiple ? fs : fs[0])
-          } catch (err) {
-            setIssue(formatError(err))
-          } finally {
-            setBusy(false)
-          }
+          e.currentTarget.value = ''
+          receive(fs)
         }}
       />
-      <Btn icon={icon} disabled={busy || disabled} onClick={() => ref.current.click()} {...props}>
-        {busy ? '読込中…' : children}
-      </Btn>
+      {!dropOnly && (
+        <Btn
+          icon={icon}
+          disabled={busy || disabled}
+          title="この画面にファイルをドロップすることもできます"
+          onClick={() => ref.current.click()}
+          {...props}
+        >
+          {busy ? '読込中…' : children}
+        </Btn>
+      )}
+      {dropOnly && busy && (
+        <p className="notice" role="status">
+          読み込み中…
+        </p>
+      )}
       {issue && (
         <div className="notice red between import-error" role="alert">
           <span className="grow">{issue}</span>
@@ -893,7 +918,8 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <div className="notice">
             <b>すばやく操作</b>
             <p>
-              検索ボタンか ⌘ K（Ctrl K）で画面や記録を探せます。入力フォームは ⌘ Enter（Ctrl
+              ファイルは読み込みボタンのある画面へ直接ドロップできます。検索ボタンか ⌘ K（Ctrl
+              K）で画面や記録を探せます。入力フォームは ⌘ Enter（Ctrl
               Enter）でも保存できます。上部の戻る矢印で直前の変更を取り消せます。
             </p>
           </div>
@@ -1235,6 +1261,9 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             現在のJSONを書き出す
           </Btn>
         </Dialog>
+      )}
+      {store && !locked && (
+        <FileLanding key={store.session + generation} DialogBox={Dialog} Action={Btn} />
       )}
       {note && (
         <div className={'toast ' + (note.alert ? 'error' : '')} role={note.alert ? 'alert' : 'status'}>

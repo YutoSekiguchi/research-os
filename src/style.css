@@ -1311,3 +1311,126 @@ dialog[open] input[type='hidden'] {
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
+
+.drop-hint {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--fg) 19%, transparent);
+  backdrop-filter: blur(3px);
+  z-index: 1000;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+}
+.drop-hint > div {
+  background: var(--paper);
+  border: 2px dashed var(--accent);
+  color: var(--accent);
+  border-radius: 18px;
+  box-shadow: 0 10px 25px #14273819;
+  max-width: 100%;
+  padding: 30px;
+  display: grid;
+  gap: 10px;
+  place-items: center;
+  text-align: center;
+  font-size: 18px;
+}
+.dialog-body,
+.scroller,
+.diff {
+  scroll-padding-block: 14px;
+}
+dialog[open] {
+  scroll-padding-block: 74px;
+}
+:where(.scroller, .diff, pre[tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .topbar .mini-brand,
+  .topbar .small-mode,
+  .btn.small,
+  .switches button,
+  button.link,
+  .link,
+  button.tag,
+  summary {
+    min-height: 40px;
+  }
+  summary {
+    padding-block: 8px;
+  }
+  .topbar .btn,
+  .topbar .btn.icon,
+  .topbar .btn.find-btn {
+    min-height: 42px;
+    min-width: 38px;
+  }
+  .topbar .row {
+    flex-wrap: nowrap;
+  }
+  .topbar .mini-brand span {
+    overflow-wrap: anywhere;
+  }
+  .small-mode {
+    flex-shrink: 0;
+  }
+  select:not([multiple]) {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 44px;
+    padding-right: 28px !important;
+    background-image:
+      linear-gradient(45deg, transparent 50%, currentColor 50%),
+      linear-gradient(135deg, currentColor 50%, transparent 50%) !important;
+    background-size: 5px 5px !important;
+    background-repeat: no-repeat !important;
+    background-position:
+      calc(100% - 15px) 52%,
+      calc(100% - 10px) 52% !important;
+  }
+  .field input:not([type='checkbox'], [type='radio']),
+  .field textarea,
+  .search input[type='search'],
+  select:not([multiple]) {
+    font-size: 16px;
+  }
+  main select:not([multiple]) {
+    min-height: 44px;
+  }
+  .btn.icon,
+  .btn.icon.small {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  :where(input, select, textarea, button, summary, a) {
+    scroll-margin-block: 14px;
+  }
+}
+@media (pointer: coarse) and (max-width: 394px) {
+  .topbar .btn.help-mobile {
+    display: none;
+  }
+  .topbar .row {
+    gap: 1px;
+  }
+}
+@media (pointer: coarse) and (max-width: 350px) {
+  .topbar .btn,
+  .topbar .btn.icon,
+  .topbar .btn.find-btn {
+    min-width: 35px;
+  }
+  .topbar .mini-brand {
+    font-size: 13px;
+    gap: 4px;
+  }
+}
+@media (max-width: 900px) {
+  html {
+    scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom));
+  }
+}

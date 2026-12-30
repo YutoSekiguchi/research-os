@@ -228,3 +228,59 @@ export function writeSession(d, text, seconds, finish, date = new Date().toISOSt
     notes: [note, ...d.notes],
   }
 }
+
+// Prefer Markdown checklist entries to avoid turning headings and prose in
+// an exported research summary into tasks.
+export function planImport(text, tasks, pid, defaultDue = '') {
+  const lines = text
+    .split(/\r\n?|\n/)
+    .map((v) => v.trim())
+    .filter((v) => v && !/^#+\s/.test(v))
+  const check = /^(?:[-*+]\s+)?\[([ xX])\]\s*/
+  const bullet = /^(?:[-*+・•]\s*|\d+[.)、]\s+)/
+  const mode = lines.some((v) => check.test(v))
+    ? 'チェックリスト'
+    : lines.some((v) => bullet.test(v))
+      ? '箇条書き'
+      : '1行1件'
+  const key = (title, due) =>
+    JSON.stringify([title.trim().normalize('NFKC').replace(/\s+/g, ' '), due || ''])
+  const used = new Set(tasks.filter((t) => t.pid === pid && !t.done).map((t) => key(t.title, t.due)))
+  const rows = []
+  let duplicate = 0,
+    completed = 0
+  for (let value of lines) {
+    if (mode === 'チェックリスト') {
+      const hit = value.match(check)
+      if (!hit) continue
+      if (hit[1] !== ' ') {
+        completed++
+        continue
+      }
+      value = value.slice(hit[0].length)
+    } else if (mode === '箇条書き') {
+      if (!bullet.test(value)) continue
+      value = value.replace(bullet, '')
+    }
+    const suffix = value.match(/[（(](\d{4}-\d\d-\d\d|未定)[）)]$/)
+    let due = defaultDue
+    if (suffix) {
+      due = suffix[1] === '未定' ? '' : suffix[1]
+      if (due && (!Number.isFinite(Date.parse(due)) || new Date(due).toISOString().slice(0, 10) !== due))
+        throw Error('日付を確認してください。 ' + due)
+      value = value.slice(0, suffix.index)
+    }
+    const title = value.trim()
+    if (!title) continue
+    if (title.length > 500) throw Error('タスク名は1件500文字以内にしてください。')
+    const k = key(title, due)
+    if (used.has(k)) {
+      duplicate++
+      continue
+    }
+    used.add(k)
+    rows.push({ title, pid, due })
+    if (rows.length > 200) throw Error('一度に追加できるタスクは200件までです。')
+  }
+  return { rows, mode, duplicate, completed }
+}

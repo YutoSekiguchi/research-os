@@ -52,3 +52,27 @@ test('logged time excludes pauses and works after reloading or reviewing', () =>
   assert.ok(validate(result))
   assert.equal(demo.tasks[0].done, false)
 })
+
+import { planImport } from '../src/model.js'
+test('Markdown import uses only unchecked tasks and avoids duplicate project work', () => {
+  const original = dossier(demo, demo.projects[0])
+  assert.equal(planImport(original, demo.tasks, 'a').rows.length, 0)
+  const plan = planImport(
+    '# 作業\n- [ ] 計測する（2027-06-01）\n- [x] 実験\n- [ ] 計測する（2027-06-01）\n本文\n- [ ] 共有する',
+    [],
+    'b',
+    '2027-06-08',
+  )
+  assert.equal(plan.duplicate, 1)
+  assert.equal(plan.completed, 1)
+  assert.deepEqual(plan.rows, [
+    { title: '計測する', pid: 'b', due: '2027-06-01' },
+    { title: '共有する', pid: 'b', due: '2027-06-08' },
+  ])
+  assert.deepEqual(
+    planImport('1. Test\n2. Note', [], 'b').rows.map((x) => x.title),
+    ['Test', 'Note'],
+  )
+  assert.throws(() => planImport('タスク（2027-02-29）', [], 'b'))
+  assert.throws(() => planImport('a'.repeat(501), [], 'a'))
+})

@@ -1,5 +1,6 @@
 import {
   useFinder,
+  FileBtn,
   Boundary,
   Workspace,
   Dialog,
@@ -30,6 +31,7 @@ import {
   download,
   csv,
   replaceBy,
+  textOf,
 } from './data'
 import './app.css'
 import {
@@ -63,6 +65,7 @@ import {
   upcoming,
   asCalendar,
   schedule,
+  planImport,
   dossier,
   elapsed,
   flipTimer,
@@ -146,6 +149,109 @@ function FocusBar({ task, timer, set, stop }) {
     </div>
   )
 }
+
+function BatchTasks({ source, defaultProject, add, close }) {
+  const { data: d } = useApp()
+  const [text, setText] = useState(source),
+    [pid, setPid] = useState(defaultProject || ''),
+    [due, setDue] = useState('')
+  let plan,
+    error = ''
+  try {
+    plan = planImport(text, d.tasks, pid, due)
+  } catch (e) {
+    error = e.message
+  }
+  const count = plan?.rows.length || 0
+  return (
+    <Dialog
+      title="タスクをまとめて追加"
+      save={count ? count + '件を追加' : '追加'}
+      disabled={!count}
+      close={close}
+      submit={(fd) => {
+        if (!count) return
+        const fresh = pid
+          ? null
+          : {
+              id: uid(),
+              title: required(fd.get('project')),
+              due: '',
+              phase: phases[0],
+              goal: '',
+              venue: '',
+              links: [],
+            }
+        const next = plan.rows.map((t) => ({
+          ...t,
+          id: uid(),
+          pid: fresh?.id || pid,
+          done: false,
+          star: false,
+          minutes: Number(fd.get('minutes')),
+        }))
+        add(next, fresh)
+      }}
+    >
+      {d.projects.length > 0 && (
+        <Field label="追加する研究">
+          <select aria-label="追加する研究" value={pid} onChange={(e) => setPid(e.target.value)}>
+            {d.projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+                {p.phase === '完了' ? '（完了）' : ''}
+              </option>
+            ))}
+            <option value="">新しい研究を作成</option>
+          </select>
+        </Field>
+      )}
+      {!pid && (
+        <Field label="新しい研究名">
+          <input name="project" required placeholder="例　ペン入力の比較" />
+        </Field>
+      )}
+      <Field
+        label="作業リスト"
+        hint="1行1件。Markdownならチェックリスト、箇条書き、通常の行の順に優先して取り込みます。"
+      >
+        <textarea
+          name="body"
+          rows={5}
+          defaultValue={source}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={'- [ ] 結果をまとめる\n- [ ] 図表を直す\n- [x] データの確認'}
+        />
+      </Field>
+      <div className="grid2">
+        <Field label="期限の既定値" hint="行末の（YYYY-MM-DD）を優先">
+          <input name="due" type="date" defaultValue="" onChange={(e) => setDue(e.target.value)} />
+        </Field>
+        <Field label="各タスクの目安（分）">
+          <input type="number" name="minutes" min="1" max="10080" defaultValue="30" required />
+        </Field>
+      </div>
+      {error ? (
+        <p role="alert" className="notice red">
+          {error}
+        </p>
+      ) : (
+        <div className="stack compact notice">
+          <b role="status">
+            {plan.mode} ・ 追加 {count}件 ・ 完了 {plan.completed}件 ・ 重複 {plan.duplicate}件
+          </b>
+          {plan.rows.slice(0, 6).map((t, i) => (
+            <p key={i}>
+              {t.title}　{t.due || '期限なし'}
+            </p>
+          ))}
+          {count > 6 && <small>ほか{count - 6}件</small>}
+          <small>チェック済みの行と、同じ研究・同名・同じ期限の未完了タスクは追加しません。</small>
+        </div>
+      )}
+    </Dialog>
+  )
+}
 function App() {
   const { page, go, data: d, set, notify } = useApp(),
     [filter, setFilter] = useState(''),
@@ -161,6 +267,21 @@ function App() {
   const project = (id) => d.projects.find((p) => p.id === id)
   const selected = project(detail)
   const active = d.projects.filter((p) => p.phase !== '完了')
+  const [batch, setBatch] = useState(null)
+  const loadTasks = (dropOnly = false) => (
+    <FileBtn
+      accept=".md,.txt,.markdown"
+      dropOnly={dropOnly}
+      onFile={async (f) => {
+        const body = (await textOf(f, 1)).trim()
+        if (!body || body.length > 100000)
+          throw Error('10万字以内のテキストやMarkdownのリストを指定してください。')
+        setBatch(body)
+      }}
+    >
+      作業リストを開く
+    </FileBtn>
+  )
   const [budget, setBudget] = useState(0)
   const [reviewTime, setReviewTime] = useState(null)
   const focus = d.tasks.find((t) => t.id === d.timer?.task)
@@ -555,6 +676,28 @@ function App() {
   ])
   return (
     <>
+      {page === 'today' && loadTasks(true)}
+      {batch !== null && (
+        <BatchTasks
+          defaultProject={filter || active[0]?.id || d.projects[0]?.id}
+          source={batch}
+          close={() => setBatch(null)}
+          add={(tasks, created) => {
+            set((prev) => ({
+              ...prev,
+              tasks: [...tasks, ...prev.tasks],
+              projects: created ? [created, ...prev.projects] : prev.projects,
+            }))
+            setBatch(null)
+            setFilter('')
+            setQuery('')
+            setShow('open')
+            setBudget(0)
+            go('tasks')
+            notify(tasks.length + '件のタスクを追加しました')
+          }}
+        />
+      )}
       {focus && <FocusBar task={focus} timer={d.timer} set={set} stop={stopTime} />}
       {reviewTime && focus?.id === reviewTime.task && (
         <Dialog
@@ -951,10 +1094,12 @@ function App() {
       {page === 'tasks' && (
         <>
           <Heading title="タスク" note="期限・研究ごとに作業を整理します。">
+            <Btn onClick={() => setBatch('')}>まとめて追加</Btn>
+            {loadTasks()}
             <Btn disabled={!d.projects.length} icon={CalendarPlus} onClick={exportTasks}>
               予定を書き出す
             </Btn>
-            {action('tasks')}
+            {!!d.projects.length && action('tasks')}
           </Heading>
           <Section className="stack">
             {!d.projects.length ? (

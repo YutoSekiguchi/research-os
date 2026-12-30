@@ -158,3 +158,27 @@
     min-width: 32px;
   }
 }
+
+@media (pointer: coarse) {
+  .task-check {
+    width: 36px;
+    height: 36px;
+    position: relative;
+  }
+  .task-check::after {
+    position: absolute;
+    inset: -4px;
+    content: '';
+  }
+  .taskrow .btn.icon {
+    width: 38px;
+    min-width: 38px;
+  }
+  .hero .budget-select select {
+    font-size: 16px;
+  }
+  .hero .open-topic,
+  .task-name {
+    min-height: 38px;
+  }
+}
