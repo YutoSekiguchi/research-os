@@ -1,4 +1,17 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useDeskTime } from './useDeskTime.js'
+import { stillAhead } from './planner.js'
+import {
+  directoryActivity,
+  directoryIndex,
+  directoryMatch,
+  nextMeeting,
+  meetingKit,
+  inOrder,
+  presentationMaterial,
+  nextPresentation,
+  resumeReading,
+} from './preparation'
 import {
   ChevronRight,
   CalendarDays,
@@ -15,9 +28,11 @@ import {
   ArrowUpRight,
   Files,
   Link2,
+  NotebookPen,
 } from 'lucide-react'
 import { Btn, Dialog, Field, Link, ToolLink, SearchBox, Switches } from './ui'
 import { clock, dateText, daysLeft, replaceBy } from './data'
+import { meetingKey } from './writing.js'
 import { suggestionKey } from './intake'
 import { current } from './library'
 import {
@@ -26,7 +41,6 @@ import {
   groups,
   keyOf,
   matchesQuery,
-  queryIndex,
   recordKey,
   resolveRef,
   scheduleOf,
@@ -129,12 +143,11 @@ function NotebookIcon({ color, size = 25 }) {
     </svg>
   )
 }
-function Tags({ s, p, paint }) {
+function Tags({ s, p, paint, activity, match }) {
   const venue = conferenceLabel(p.venue)
   const count = s.records.filter((r) => r.pid === p.id).length + s.live.filesFor(p.id).length
-  const tasks = s.d.tasks.filter((t) => t.pid === p.id && !t.done).length
+  const { tasks, checks, next } = activity
   const color = paint(p, s.d.projects.indexOf(p))[1]
-  const soon = scheduleOf([s.live.forProject(p)], s.b.today)[0]
   return (
     <button
       className="index-line"
@@ -152,15 +165,22 @@ function Tags({ s, p, paint }) {
           </strong>
           <VenueLabel venue={p.venue} caption={venue} />
         </span>
-        <small>{p.summary || p.question || p.goal || (!venue && p.venue) || p.phase}</small>
+        <small>{match || p.summary || p.question || p.goal || (!venue && p.venue) || p.phase}</small>
       </span>
       <span className="index-role">
         {p.role || p.phase}
         {p.period && <small>{p.period}</small>}
       </span>
       <span className="index-size">
-        {count}件
-        {(!!tasks || !!soon) && <small>{tasks ? tasks + '件の作業' : dateText(soon.date)}</small>}
+        <span>資料 {count}</span>
+        {(!!tasks || !!checks) && (
+          <small className="index-work">
+            {[tasks && '作業 ' + tasks, checks && '候補 ' + checks].filter(Boolean).join(' ・ ')}
+          </small>
+        )}
+        {next && (
+          <small title={next.title}>{next.day < s.b.today ? '期間中' : dateText(next.day)}</small>
+        )}
       </span>
       <ChevronRight size={15} />
     </button>
@@ -185,38 +205,94 @@ export function GroupStrip({ s }) {
   )
 }
 export function Directory({ s, rows, paint, grid }) {
-  const [role, choose] = useState('')
-  const [layout, change] = useState('list')
+  const { role, layout, order } = s.directory
+  const change = (patch) => s.setDirectory((prev) => ({ ...prev, ...patch }))
+  const root = useRef(null)
+  const { folderReturn } = s
+  useLayoutEffect(() => {
+    const place = folderReturn.current
+    if (!place) return
+    folderReturn.current = null
+    const row = Array.from(root.current.querySelectorAll('[data-destination]')).find(
+      (x) => x.dataset.destination === place.id,
+    )
+    if (!row) return
+    const topics = root.current.querySelector('.atlas-sections')
+    if (topics) topics.scrollLeft = place.left
+    row.focus({ preventScroll: true })
+    const target = Math.min(Math.max(66, place.top), Math.max(66, window.innerHeight - 135))
+    window.scrollBy({ top: row.getBoundingClientRect().top - target, behavior: 'instant' })
+  }, [folderReturn])
+  function remember(e) {
+    const row = e.target.closest('[data-destination]')
+    if (row)
+      folderReturn.current = {
+        id: row.dataset.destination,
+        top: row.getBoundingClientRect().top,
+        left: root.current.querySelector('.atlas-sections')?.scrollLeft || 0,
+      }
+  }
   const [q, type] = [s.query, s.search]
   const [section, set] = [s.section, s.group]
-  const indexed = useMemo(() => queryIndex(s.d.projects, s.records), [s.d.projects, s.records])
+  const now = useDeskTime()
+  const indexed = useMemo(
+    () => directoryIndex(s.d, s.live, s.dates, s.b.today, now),
+    [s.d, s.live, s.dates, s.b.today, now],
+  )
   const sets = groups(rows, groupOf)
   const currentGroup = sets.find((x) => x[0] === section)?.[0] || ''
   const roleNames = Array.from(new Set(rows.map((p) => p.role).filter(Boolean)))
   const scope = roleNames.includes(role) ? role : ''
-  const visible = rows.filter(
-    (p) =>
-      (!currentGroup || groupOf(p) === currentGroup) &&
-      (!scope || p.role === scope) &&
-      (!q.trim() || matchesQuery(indexed.get(p.id), q)),
+  const activity = directoryActivity(s, now)
+  const matches = new Map()
+  const counts = new Map()
+  for (const p of rows) {
+    if (scope && p.role !== scope) continue
+    const match = directoryMatch(indexed.get(p.id), q)
+    if (match === null) continue
+    matches.set(p.id, match)
+    const name = groupOf(p)
+    counts.set(name, (counts.get(name) || 0) + 1)
+  }
+  const visible = inOrder(
+    rows.filter((p) => matches.has(p.id) && (!currentGroup || groupOf(p) === currentGroup)),
+    activity,
+    order,
   )
+  const grouped =
+    order === 'group'
+      ? groups(visible, groupOf)
+      : [[currentGroup || (order === 'date' ? '次の予定が近い順' : '作業・候補が多い順'), visible]]
   function clear() {
     set('')
-    choose('')
+    change({ role: '' })
     type('')
   }
   return (
-    <div className="atlas">
+    <div className="atlas" ref={root} onClickCapture={remember}>
       <div className="atlas-options">
-        <SearchBox value={q} set={type} placeholder="研究名・資料・著者・発表先を検索" />
+        <SearchBox value={q} set={type} placeholder="研究・資料・著者・学会・連絡・作業を検索" />
         {!!roleNames.length && (
-          <select aria-label="研究の関わり方" value={scope} onChange={(e) => choose(e.target.value)}>
-            <option value="">すべての役割</option>
+          <select
+            aria-label="研究の関わり方"
+            value={scope}
+            onChange={(e) => change({ role: e.target.value })}
+          >
+            <option value="">全役割</option>
             {roleNames.map((n) => (
               <option key={n}>{n}</option>
             ))}
           </select>
         )}
+        <select
+          aria-label="研究の並び順"
+          value={order}
+          onChange={(e) => change({ order: e.target.value })}
+        >
+          <option value="group">分野別</option>
+          <option value="date">予定順</option>
+          <option value="work">作業数順</option>
+        </select>
         <Switches
           label="フォルダ表示の切替"
           items={[
@@ -224,47 +300,70 @@ export function Directory({ s, rows, paint, grid }) {
             ['grid', 'フォルダ'],
           ]}
           value={layout}
-          set={change}
+          set={(layout) => change({ layout })}
         />
       </div>
+      {!!(scope || currentGroup || q.trim()) && !!visible.length && (
+        <div className="atlas-filter">
+          <span role="status">
+            {[scope, currentGroup, q.trim() && '「' + q.trim() + '」'].filter(Boolean).join(' ・ ')}
+            {'　'}
+            {visible.length}件
+          </span>
+          <button className="text-skip" onClick={clear}>
+            条件を解除
+          </button>
+        </div>
+      )}
       <div className={'atlas-layout' + (sets.length < 2 ? ' one' : '')}>
         {sets.length > 1 && (
           <nav className="atlas-sections" aria-label="研究分野で絞り込み">
             <button aria-pressed={!currentGroup} onClick={() => set('')}>
               <Layers3 size={16} />
-              全分野<small>{rows.length}</small>
+              全分野<small>{matches.size}</small>
             </button>
             {sets.map(([name, r]) => (
               <button key={name} aria-pressed={name === currentGroup} onClick={() => set(name)}>
                 <span className="section-dot" style={{ background: paint(r[0])[1] }} />
                 {name}
-                <small>{r.length}</small>
+                <small>{counts.get(name) || 0}</small>
               </button>
             ))}
           </nav>
         )}
         <div className="atlas-results">
           {visible.length ? (
-            groups(visible, groupOf).map(([name, members]) => (
+            grouped.map(([name, members]) => (
               <section key={name} className="topic-section">
                 <RowTitle
                   count={members.length}
                   extra={
-                    <button
-                      className="text-skip"
-                      onClick={() => s.open('projects', { group: name === '未分類' ? '' : name })}
-                      aria-label={'新規　' + name + ' にフォルダを作る'}
-                    >
-                      <Plus size={15} />
-                      新規
-                    </button>
+                    (order === 'group' || currentGroup) && (
+                      <button
+                        className="text-skip"
+                        onClick={() => s.open('projects', { group: name === '未分類' ? '' : name })}
+                        aria-label={'新規　' + name + ' にフォルダを作る'}
+                      >
+                        <Plus size={15} />
+                        新規
+                      </button>
+                    )
                   }
                 >
                   {name}
                 </RowTitle>
                 {layout === 'grid'
-                  ? grid(members)
-                  : members.map((p) => <Tags key={p.id} p={p} paint={paint} s={s} />)}
+                  ? grid(members, activity)
+                  : members.map((p) => (
+                      <Tags
+                        key={p.id}
+                        p={p}
+                        paint={paint}
+                        s={s}
+                        activity={activity.get(p.id)}
+                        match={matches.get(p.id)}
+                      />
+                    ))}
               </section>
             ))
           ) : (
@@ -487,8 +586,38 @@ function Pocket({ s, p, pick }) {
     </nav>
   )
 }
+function FolderMeeting({ s, p, event }) {
+  const kit = meetingKit(s, event, { key: meetingKey(event), pid: p.id })
+  if (!kit || kit.p.id !== p.id) return null
+  return (
+    <div className="in-folder-meeting">
+      <button className="agenda-slip" onClick={() => s.calendar(event.day, p.id, event.id)}>
+        <span>
+          <CalendarDays size={15} />
+          {dateText(event.day)}
+          {event.time && '　' + event.time}
+          <ChevronRight size={13} />
+        </span>
+        <b>{event.title}</b>
+      </button>
+      <Btn
+        icon={NotebookPen}
+        variant="small"
+        onClick={() => s.bench(p.id, { ...kit.request, fromBrief: true })}
+      >
+        {kit.draft ? 'メモの続き' : '会議メモ'}
+      </Btn>
+    </div>
+  )
+}
 export function Brief({ s, p, paint, tools, agenda, extra }) {
-  const next = scheduleOf([s.live.forProject(p)], s.b.today)[0]
+  const now = useDeskTime()
+  const next = scheduleOf([s.live.forProject(p)], s.b.today).find(
+    (x) =>
+      !x.optional &&
+      stillAhead({ day: x.date, endDay: x.endDay, time: x.liveTime, kind: 'event' }, s.b.today, now),
+  )
+  const meeting = nextMeeting(s.dates, s.b.today, now, p.id)
   const pins = s.records.filter((r) => r.pid === p.id && r.pin)
   const pick = [
     ...pins.map((r) => ({ id: recordKey(r), label: r.name, version: current(r).id })),
@@ -498,6 +627,7 @@ export function Brief({ s, p, paint, tools, agenda, extra }) {
     <div className="desk-columns brief-columns">
       <div className="desk-stack">
         <Pocket s={s} p={p} pick={pick} />
+        {meeting && <FolderMeeting s={s} p={p} event={meeting} />}
         <section className="volume">
           <div className="volume-top">
             <span>
@@ -524,7 +654,7 @@ export function Brief({ s, p, paint, tools, agenda, extra }) {
         {extra}
       </div>
       <aside className="desk-stack brief-shelf" aria-label="研究の資料と予定">
-        {next && (
+        {next && (!meeting || next.date < meeting.day) && (
           <button className="agenda-slip" onClick={() => s.visit(p.id, 'timeline')}>
             <span>
               <CalendarDays size={16} />
@@ -749,13 +879,7 @@ export function EditBrief({ s, p, close }) {
 }
 
 export function Reopen({ s }) {
-  const list = (s.d.reading || [])
-    .map((item) => {
-      const r = s.records.find((x) => x.id === item.record)
-      const v = r?.versions.find((x) => x.id === item.version)
-      return r && v ? { r, v, item } : null
-    })
-    .filter(Boolean)
+  const list = resumeReading(s.records, s.d.reading)
   if (!list.length) return null
   return (
     <section className="continue-reading">
@@ -784,27 +908,10 @@ export function Reopen({ s }) {
     </section>
   )
 }
-function nextPresentation(s) {
-  const ready = scheduleOf(s.d.projects, s.b.today).find(
-    (x) => x.p.coach && x.p.phase === '発表準備' && x.talk,
-  )
-  if (!ready || daysLeft(ready.date) > 45) return null
-  const p = ready.p
-  const material = presentationMaterial(s, p)
-  return material ? { ...ready, ...material } : null
-}
-function presentationMaterial(s, p) {
-  const preferred = (p.picks || [])
-    .map((item) => resolveRef(s.records, item))
-    .find((x) => x?.r.pid === p.id && x.r.kind === 'slides' && x.v.pages.length > 1)
-  const slides =
-    preferred?.r ||
-    s.records.find((r) => r.pid === p.id && r.kind === 'slides' && current(r).pages.length > 1)
-  return slides ? { slides, v: preferred?.v || current(slides) } : null
-}
-export function NextTalk({ s }) {
+export function NextTalk({ s, meeting }) {
   const ready = nextPresentation(s)
   if (!ready) return null
+  if (meeting?.projects.some((p) => p.id === ready.p.id)) return null
   const { p, slides, v } = ready
   const last = s.d.notes.find((n) => n.pid === p.id && n.rehearsal?.deck === p.coach)?.rehearsal
   return (

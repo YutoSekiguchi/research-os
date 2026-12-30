@@ -75,12 +75,32 @@
 }
 .atlas-options {
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(100px, 154px) auto;
+  grid-template-columns: minmax(140px, 1fr) auto auto auto;
   align-items: center;
   gap: 10px;
 }
-.atlas-options > .switches:last-child:nth-child(2) {
-  grid-column: 3;
+.atlas-filter {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: -9px;
+  overflow-wrap: anywhere;
+}
+.atlas-filter button {
+  flex: none;
+}
+.atlas-options select {
+  max-width: 142px;
+}
+.index-size .index-work {
+  color: var(--accent);
+}
+.folder-stats time {
+  font-weight: 600;
+  display: block;
 }
 .atlas-options select,
 .atlas-options .search input {
@@ -229,7 +249,7 @@
   justify-content: flex-start;
   gap: 12px;
 }
-.folder-view .crumbs > .row {
+.folder-view .crumbs > .action-group {
   margin-left: auto;
 }
 .folder-view .desk-intro {
@@ -402,6 +422,80 @@
 .agenda-slip small {
   font-size: 12.5px;
   line-height: 1.72;
+}
+.in-folder-meeting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-left: 3px solid var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  padding-right: 14px;
+}
+.in-folder-meeting .agenda-slip {
+  border: 0;
+  background: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.in-folder-meeting .agenda-slip span {
+  flex-wrap: wrap;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.in-folder-meeting .agenda-slip:hover b {
+  color: var(--accent);
+}
+@media (max-width: 680px) {
+  .folder-view.desk-page:has(> .desk-intro .action-trigger) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 7px;
+  }
+  .folder-view.desk-page > :not(.crumbs) {
+    grid-column: 1/-1;
+  }
+  .folder-view.desk-page > .desk-intro:has(.action-trigger) {
+    display: contents;
+  }
+  .folder-view .folder-name,
+  .folder-view.at-bench > .crumbs {
+    grid-column: 1/-1;
+  }
+  .folder-view .desk-intro .action-group {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .folder-view .crumbs > .crumb-parent {
+    max-width: calc(100% - 160px);
+  }
+  .in-folder-meeting {
+    padding-right: 10px;
+  }
+  .in-folder-meeting .agenda-slip {
+    padding: 8px;
+  }
+  .in-folder-meeting .agenda-slip b {
+    font-size: 13px;
+  }
+  .in-folder-meeting .agenda-slip span {
+    font-size: 11.5px;
+  }
+  .in-folder-meeting .btn.small {
+    font-size: 12px;
+    padding-inline: 8px;
+    min-height: 39px;
+  }
+}
+@media (max-width: 400px) {
+  .in-folder-meeting .agenda-slip span svg:last-child {
+    display: none;
+  }
+  .folder-view:not(.at-bench) .crumb-parent {
+    display: none;
+  }
+  .folder-view .crumbs > .action-group .action-list {
+    right: -72px;
+  }
 }
 .paper-directories {
   max-width: 100%;
@@ -714,13 +808,13 @@
     gap: 13px;
   }
   .atlas-options {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   }
   .atlas-options > .search {
     grid-column: 1/-1;
   }
-  .atlas-options > .switches:last-child:nth-child(2) {
-    grid-column: auto;
+  .atlas-options .switches {
+    grid-column: -2;
   }
   .atlas-options select {
     max-width: 170px;
@@ -730,6 +824,24 @@
   }
 }
 @media (max-width: 680px) {
+  .atlas-options {
+    gap: 6px;
+  }
+  .atlas-options :is(select, .switches button) {
+    min-height: 38px;
+    font-size: 12px;
+  }
+  .atlas-options select {
+    padding-left: 7px;
+    padding-right: 22px;
+  }
+  .atlas-options .switches button {
+    padding: 4px 7px;
+    min-height: 32px;
+  }
+  .atlas-filter {
+    margin-top: 0;
+  }
   .desk-topics {
     gap: 3px 15px;
   }
@@ -780,8 +892,17 @@
   .folder-view .crumbs {
     gap: 3px 9px;
   }
-  .folder-view .crumbs > .row {
-    margin-left: 0;
+  .folder-view .crumbs > .crumb-parent {
+    max-width: calc(100% - 168px);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .folder-view .crumbs > .crumb-parent > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .folder-view .crumbs > .crumb-parent > svg {
+    flex: none;
   }
   .folder-view .folder-name {
     flex-basis: 100%;

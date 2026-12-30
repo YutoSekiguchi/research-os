@@ -416,7 +416,51 @@ const fromItem = (item, pid) => ({
   star: false,
   done: false,
 })
-export function takeAction(data, item, action, now = Date.now()) {
+// A deferred suggestion must reappear by its first work slot or deadline.
+// Use the current values on every refresh to catch an earlier date upstream.
+export function deferLimit(data, item, today) {
+  const slots = item.key && data.projects.find((p) => p.id === item.pid)?.sessions
+  return (
+    [
+      item.due,
+      item.until,
+      ...(slots || []).filter((x) => x.sourceKey === item.key && x.day >= today).map((x) => x.day),
+    ]
+      .filter(validDay)
+      .sort()[0] || ''
+  )
+}
+export function deferOptions(data, item, today, dates = []) {
+  const min = shift(today, 1)
+  const max = deferLimit(data, item, today)
+  const weekday = new Date(today + 'T12:00').getDay()
+  const monday = shift(today, (8 - weekday) % 7 || 7)
+  const meeting = dates
+    .filter(
+      (x) =>
+        x.kind === 'event' &&
+        !x.optional &&
+        !x.hidden &&
+        !x.superseded &&
+        !x.done &&
+        validDay(x.day) &&
+        x.day > min &&
+        x.projects.some((p) => p.id === item.pid),
+    )
+    .map((x) => x.day)
+    .sort()[0]
+  const choices = new Map()
+  const add = (day, label) => {
+    if (day >= min && (!max || day <= max) && !choices.has(day)) choices.set(day, label)
+  }
+  add(min, '明日')
+  if (meeting && meeting <= shift(today, 14)) add(shift(meeting, -1), '次の予定の前日')
+  add(monday, '次の月曜')
+  if (max && max === item.due) add(shift(max, -1), '期限の前日')
+  add(shift(today, 7), '1週間後')
+  return { min, max, choices: [...choices].slice(0, 4).sort(([a], [b]) => a.localeCompare(b)) }
+}
+export function takeAction(data, item, action, now = Date.now(), showOn = '') {
   if (action === 'start' && data.timer) return data
   if (!item.key)
     item = {
@@ -425,11 +469,16 @@ export function takeAction(data, item, action, now = Date.now()) {
     }
   const date = localDay(0, new Date(now))
   if (action === 'later' || action === 'hide' || action === 'restore') {
+    const until = action === 'later' ? showOn || shift(date, 1) : ''
+    if (action === 'later') {
+      const limit = deferLimit(data, item, date)
+      if (!validDay(until) || until <= date || (limit && until > limit)) return data
+    }
     const rules = (data.rules || []).filter((r) => r.key !== item.key)
     if (action !== 'restore')
       rules.push({
         key: item.key,
-        until: action === 'later' ? shift(date, 1) : '',
+        until,
         title: item.title,
         pid: item.pid || '',
         kind: item.kind,
@@ -463,13 +512,19 @@ export function suggestionKey(type, id, title = '') {
 }
 
 export function suggestedWork(d, external = [], today = localDay()) {
+  return workByStatus(d, external, today).items
+}
+export function workByStatus(d, external = [], today = localDay()) {
   const open = d.projects.filter((p) => p.phase !== '完了')
   const byId = new Map(d.projects.map((p) => [p.id, p]))
-  const hidden = new Set((d.rules || []).filter((r) => !r.until || r.until > today).map((r) => r.key))
+  const hidden = new Set((d.rules || []).filter((r) => !r.until).map((r) => r.key))
   const recordKey = (pid, title, day) => JSON.stringify([pid, norm(title), validDay(day) ? day : ''])
   const direct = new Set(d.tasks.flatMap((t) => [t.sourceKey || '', recordKey(t.pid, t.title, t.due)]))
-  const deferred = new Set((d.rules || []).filter((r) => r.until && r.until > today).map((r) => r.key))
+  const deferred = new Map(
+    (d.rules || []).filter((r) => r.until && r.until > today).map((r) => [r.key, r.until]),
+  )
   const appointments = []
+  const paused = []
   const rows = [],
     seen = new Set()
   const collect = (item) => {
@@ -480,7 +535,6 @@ export function suggestedWork(d, external = [], today = localDay()) {
     // One upcoming instance of a series is enough. A completed session
     // covers only that date, so next week's preparation can still surface.
     const token = recordKey(pid, item.title, '')
-    if (kind === 'calendar' && deferred.has(key)) seen.add(token)
     if (
       seen.has(token) ||
       seen.has(key) ||
@@ -490,7 +544,17 @@ export function suggestedWork(d, external = [], today = localDay()) {
     )
       return false
     if (!validDay(item.due)) item = { ...item, due: '' }
-    rows.push({ ...item, kind, key, pid, minutes: item.minutes || 25 })
+    const suggestion = { ...item, kind, key, pid, minutes: item.minutes || 25 }
+    if (deferred.has(key)) {
+      const limit = deferLimit(d, suggestion, today)
+      if (!limit || deferred.get(key) <= limit) {
+        paused.push(suggestion)
+        if (kind === 'calendar') seen.add(token)
+        seen.add(key)
+        return false
+      }
+    }
+    rows.push(suggestion)
     seen.add(token)
     seen.add(key)
     return true
@@ -573,7 +637,8 @@ export function suggestedWork(d, external = [], today = localDay()) {
       p.due &&
       validDay(p.due) &&
       !d.tasks.some((t) => t.pid === p.id && !t.done) &&
-      !rows.some((t) => t.pid === p.id)
+      !rows.some((t) => t.pid === p.id) &&
+      !paused.some((t) => t.pid === p.id)
     ) {
       const what =
         p.phase === '発表準備'
@@ -595,9 +660,10 @@ export function suggestedWork(d, external = [], today = localDay()) {
     }
   }
   const score = (x) => (x.due ? Math.round((Date.parse(x.due) - Date.parse(today)) / 86400000) * 2 : 12)
-  return rows.sort(
+  const items = rows.sort(
     (a, b) => score(a) - score(b) || (b.priority || 0) - (a.priority || 0) || a.minutes - b.minutes,
   )
+  return { items, paused }
 }
 
 export function milestoneDone(d, m) {

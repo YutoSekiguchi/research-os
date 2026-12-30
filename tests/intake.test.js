@@ -9,6 +9,8 @@ import {
   newFolder,
   matchOrCreate,
   takeAction,
+  deferOptions,
+  deferLimit,
   suggestedWork,
   milestoneDone,
 } from '../src/intake.js'
@@ -19,6 +21,37 @@ const now = Date.parse(anchor + 'T15:00:00')
 const st = (text, kind = 'file') => extract(text, { anchor, kind })
 const project = () => ({ ...newFolder('研究A'), aliases: ['研究-a', 'paper-one'], venue: 'ABC' })
 const workspace = () => ({ ...empty, projects: [project()] })
+
+test('a date choice never crosses the next real work block and is reversible without creating a task', () => {
+  const d = workspace(),
+    p = d.projects[0]
+  const item = { pid: p.id, key: 'work', title: '資料を確認', kind: 'mail', due: '2025-01-12' }
+  p.sessions = [
+    { sourceKey: 'work', day: '2025-01-06' },
+    { sourceKey: 'other', day: '2025-01-02' },
+  ]
+  const event = { kind: 'event', projects: [p], day: '2025-01-04' }
+  const range = deferOptions(d, item, anchor, [{ ...event, day: '2025-01-02', optional: true }, event])
+  assert.equal(range.max, '2025-01-06')
+  assert.equal(range.min, '2025-01-01')
+  assert.deepEqual(range.choices, [
+    ['2025-01-01', '明日'],
+    ['2025-01-03', '次の予定の前日'],
+    ['2025-01-06', '次の月曜'],
+  ])
+  for (const date of [anchor, '2025-01-07', '2025-02-30', 'bad'])
+    assert.equal(takeAction(d, item, 'later', now, date), d)
+  const held = takeAction(d, item, 'later', now, '2025-01-05')
+  assert.equal(held.tasks.length, 0)
+  assert.equal(held.projects, d.projects)
+  assert.equal(suggestedWork(held, [item], '2025-01-04').length, 0)
+  assert.equal(suggestedWork(held, [item], '2025-01-05')[0].key, 'work')
+  const moved = { ...item, due: '2025-01-02' }
+  assert.equal(suggestedWork(held, [moved], anchor)[0].due, moved.due)
+  assert.equal(suggestedWork(takeAction(held, item, 'restore', now), [item], anchor).length, 1)
+  assert.equal(deferLimit(d, { ...item, until: anchor }, anchor), anchor)
+  assert.equal(takeAction(d, { ...item, due: anchor }, 'later', now), d)
+})
 
 test('date anchors are local, reject impossible dates, and cross the year in both directions', () => {
   assert.equal(validDay('2024-02-29'), true)

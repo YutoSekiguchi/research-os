@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useDeskTime } from './useDeskTime.js'
 import {
   ArrowRight,
   CalendarClock,
@@ -18,7 +19,11 @@ import { upcoming } from './model.js'
 import { recentWriting } from './writing.js'
 import { SessionEditor } from './Planner.jsx'
 import { WorkPlanner } from './WorkPlanner.jsx'
-import { availableWork, filterPlan, homeWork } from './planner.js'
+import { availableWork, filterPlan, homeWork, stillAhead } from './planner.js'
+import { nextMeeting } from './preparation.js'
+import { Preparation, ContinueHere } from './Preparation.jsx'
+import { NextTalk } from './ResearchView'
+import { DeferButton } from './Defer'
 import { dateText, daysLeft, safeURL } from './data.js'
 import { sourceLabel } from './intake.js'
 import { stamp } from './live.js'
@@ -144,7 +149,7 @@ function NextAction({ s, item: x, edit, paint, slot }) {
             </button>
             {x.key && (
               <>
-                <button onClick={() => s.act(x, 'later')}>明日</button>
+                <DeferButton s={s} item={x} />
                 <button onClick={() => s.act(x, 'hide')}>不要</button>
               </>
             )}
@@ -365,9 +370,9 @@ function groupedDates(dates) {
   return out
 }
 
-function Soon({ s }) {
+function Soon({ s, now }) {
   const [scope, select] = useState('all')
-  const future = s.dates.filter((x) => !x.done && (x.endDay || x.day) >= s.b.today)
+  const future = s.dates.filter((x) => stillAhead(x, s.b.today, now))
   const filtered = filterPlan(future, {
     role: scope === 'coauthor' ? scope : 'all',
     group: scope === 'deadline' ? scope : '',
@@ -478,22 +483,17 @@ export function Resumes({ s, projects }) {
   )
 }
 export function Today({ s, budget, setBudget, paint, decisions }) {
-  const latest = recentWriting(s.d.projects)[0]
+  const now = useDeskTime()
+  const meeting = nextMeeting(s.dates, s.b.today, now)
   return (
     <>
-      {latest && (
-        <button className="last-draft" onClick={() => s.bench(latest.p.id, { docId: latest.doc.id })}>
-          <NotebookPen size={17} />
-          <span>続きから</span>
-          <b>{latest.doc.title || '無題'}</b>
-          <small>{latest.p.short || latest.p.title}</small>
-          <ChevronRight size={15} />
-        </button>
-      )}
+      <ContinueHere s={s} />
+      <Preparation s={s} first={meeting} now={now} paint={paint} />
       <div className="today-grid">
         <TopWork {...{ s, budget, setBudget, paint, decisions }} />
-        <Soon s={s} />
+        <Soon s={s} now={now} />
       </div>
+      <NextTalk s={s} meeting={meeting} />
     </>
   )
 }

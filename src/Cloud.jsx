@@ -165,7 +165,7 @@ function Indicator({ cloud: c }) {
   return (
     <span className={'stream-indicator' + (issue ? ' issue' : '')}>
       <Icon className={c.busy ? 'spin' : ''} size={17} />
-      {c.message}
+      <span>{c.message}</span>
       {!!c.last && !c.busy && <small>{stamp(c.last)} 更新</small>}
     </span>
   )

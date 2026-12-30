@@ -637,7 +637,7 @@
     max-height: 110px;
   }
   .at-bench .desk-intro .intake-buttons,
-  .at-bench .crumbs > .row {
+  .at-bench .crumbs > .action-group {
     display: none;
   }
   .at-bench .desk-intro h1 {

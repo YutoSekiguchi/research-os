@@ -180,8 +180,12 @@
   font-size: 12px;
   font-weight: 500;
 }
-.desk-intro .intake-buttons {
+.desk-intro .intake-buttons .action-list {
   gap: 7px;
+}
+.action-group .action-trigger,
+.action-group .intake-label {
+  display: none;
 }
 .intake-buttons .btn {
   font-size: 13px;
@@ -1304,12 +1308,10 @@ dialog:has(.immersive) .dialog-body {
     align-items: start;
     gap: 14px;
   }
-  .desk-intro .intake-buttons,
   .new-sheet .intake-buttons {
     width: 100%;
     gap: 6px;
   }
-  .desk-intro .intake-buttons .btn,
   .new-sheet .intake-buttons .btn {
     flex: 1 1 auto;
     gap: 5px;
@@ -1321,7 +1323,7 @@ dialog:has(.immersive) .dialog-body {
     height: 15px;
     width: 15px;
   }
-  .intake-buttons .btn.ghost {
+  .new-sheet .intake-buttons .btn.ghost {
     flex-basis: 100%;
     justify-content: flex-start;
     padding: 0;
@@ -1750,7 +1752,6 @@ body:has(.shelf-folder) .drop-hint > div small {
   }
 }
 @media (max-width: 395px) {
-  .desk-intro .intake-buttons > .btn:not(.ghost),
   .new-sheet .intake-buttons > .btn {
     padding-inline: 6px;
   }
@@ -1766,4 +1767,125 @@ body:has(.shelf-folder) .drop-hint > div small {
 }
 .viewer-head .row:last-child {
   flex-wrap: wrap;
+}
+@media (max-width: 800px) {
+  .desk-intro:has(.action-group) {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .folder-view .desk-intro:has(.action-group) {
+    align-items: start;
+  }
+  .desk-intro .action-group,
+  .crumbs .action-group {
+    position: relative;
+    flex: none;
+  }
+  .desk-page :is(.desk-intro, .crumbs) .action-trigger {
+    display: inline-flex;
+    gap: 3px;
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+  .desk-page .crumbs .action-trigger {
+    padding-inline: 6px;
+  }
+  .desk-page
+    :is(.desk-intro, .crumbs)
+    .action-trigger[aria-expanded='false']
+    + .action-list:not(:has(.reading-progress, .import-error)) {
+    display: none;
+  }
+  .desk-page :is(.desk-intro, .crumbs) .action-list {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 0;
+    z-index: 22;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+    width: min(235px, 85vw);
+    padding: 6px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow:
+      0 8px 25px #23170d18,
+      0 2px 4px #23170d0a;
+  }
+  .desk-intro .intake-buttons .upload-group {
+    display: contents;
+  }
+  .desk-intro .intake-buttons .intake-label {
+    display: inline;
+  }
+  :root[data-product='research-os'] .desk-page :is(.desk-intro, .crumbs) .action-list .btn {
+    width: 100%;
+    padding: 9px 10px;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 44px;
+    color: var(--fg);
+    background: transparent;
+    font-size: 13.5px;
+    border: 0;
+    border-radius: 6px;
+    box-shadow: none;
+  }
+  :root[data-product='research-os']
+    .desk-page
+    :is(.desk-intro, .crumbs)
+    .action-list
+    .btn:is(:hover, :focus-visible) {
+    background: var(--soft);
+  }
+  .desk-page .desk-intro .intake-buttons .action-list .btn > svg {
+    display: block;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+  }
+  .desk-intro .action-list .upload-group :is(.reading-progress, .import-error) {
+    position: static;
+    min-width: 0;
+  }
+}
+@media (max-width: 630px) {
+  .desk-page:has(> .desk-intro) {
+    row-gap: 16px;
+  }
+  .today-page.desk-page {
+    row-gap: 15px;
+  }
+  .today-page .stream-strip {
+    margin-block: -2px 0;
+    padding-block: 3px;
+    gap: 0 6px;
+  }
+  .today-page .stream-strip > div {
+    gap: 8px;
+  }
+  .today-page .stream-strip:not(:has(.stream-unseen)) .stream-indicator:not(.issue):has(small) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .today-page .stream-strip .text-skip {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .today-page .stream-strip .text-skip svg:last-child {
+    display: none;
+  }
+  .today-page .stream-strip .stream-indicator {
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .today-page .stream-strip button {
+    min-height: 38px;
+  }
 }

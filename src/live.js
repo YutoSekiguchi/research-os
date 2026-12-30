@@ -1,6 +1,6 @@
 import { safeURL } from './data.js'
 import { keyOf, recordKey } from './research.js'
-import { suggestedWork, validDay } from './intake.js'
+import { workByStatus, validDay } from './intake.js'
 
 export const labels = {
   gmail: 'Gmail',
@@ -60,6 +60,9 @@ export function withLocal(live, d) {
         kind: 'event',
         tag: '発表・予定',
         day: e.date,
+        ...(validDay(e.endDay) && e.endDay > e.date ? { endDay: e.endDay } : {}),
+        ...(e.optional ? { optional: true } : {}),
+        ...(e.liveTime ? { time: e.liveTime } : {}),
         detail: e.detail || '',
         title: e.label,
         record: r?.id,
@@ -250,7 +253,7 @@ export function liveDesk(d, snapshot, legacy = [], today) {
       })
     }
   }
-  const items = suggestedWork({ ...d, library }, [...actions, ...legacy], today)
+  const { items, paused } = workByStatus({ ...d, library }, [...actions, ...legacy], today)
   const projects = rows.length ? d.projects.map((p) => mergeCalendar(p, inFolder.get(p.id))) : d.projects
   const projectIndex = new Map(projects.map((p) => [p.id, p]))
   return {
@@ -258,6 +261,7 @@ export function liveDesk(d, snapshot, legacy = [], today) {
     rows,
     projects,
     items,
+    paused,
     inFolder,
     forProject: (p) => projectIndex.get(p.id) || p,
     filesFor: (pid) =>
@@ -282,7 +286,7 @@ export function changeRule(data, id, value) {
   return { ...data, updateRules }
 }
 
-function seriesKey(row) {
+export function seriesKey(row) {
   if (row.kind !== 'event' || row.source !== 'calendar' || row.projects?.length < 2) return ''
   return JSON.stringify([row.title, row.projects.map(keyOf).sort()])
 }

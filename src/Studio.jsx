@@ -1,10 +1,11 @@
-import { useState, useEffect, useEffectEvent, useMemo, useRef } from 'react'
+import { useState, useEffect, useEffectEvent, useMemo, useRef, useId } from 'react'
 import { Btn, Dialog, Field, Link, ToolLink, useApp, required } from './ui'
 import { uid, dateText, daysLeft, download, safeURL, countdown, replaceBy } from './data'
 import { liveDesk, shelfRecords, reconcileDueDates } from './live'
 import { StreamStrip } from './Cloud'
 import { Updates } from './Updates'
 import { takeAction, sourceLabel, milestoneDone } from './intake'
+import { DeferButton, DeferDialog } from './Defer'
 
 import { dossier, upcoming, duration } from './model'
 import { useConnections, Connections, FolderChoice } from './Connections'
@@ -31,6 +32,7 @@ import {
   Paperclip,
   ChevronDown,
   FolderInput,
+  Ellipsis,
 } from 'lucide-react'
 import { FolderImport } from './FolderImport'
 import { FinderNews } from './FinderInbox'
@@ -44,7 +46,6 @@ import {
   GroupStrip,
   ResearchFiles,
   Reopen,
-  NextTalk,
   RehearsalLink,
   rehearsalLabel,
 } from './ResearchView'
@@ -81,6 +82,9 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
   const [overview, viewAll] = useState('folders')
   const [section, group] = useState('')
   const [query, search] = useState('')
+  const [directory, setDirectory] = useState({ layout: 'list', role: '', order: 'group' })
+  const folderReturn = useRef(null)
+  const [preparation, setPreparation] = useState(null)
   const [collection, setCollection] = useState('')
   const pid = selected?.id || ''
   const records = d.library || []
@@ -112,7 +116,7 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
       pid,
       id,
       jump: reveal ? uid() : '',
-      role: scope === 'coauthor' ? 'coauthor' : 'all',
+      role: ['lead', 'coauthor'].includes(scope) ? scope : 'all',
       group: scope === 'deadline' ? 'deadline' : '',
     })
     go('calendar')
@@ -127,7 +131,7 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
     setCollection(shelf)
     tab(which)
     filter(kind)
-    if (!id) viewAll(['files', 'updates'].includes(which) ? which : 'folders')
+    if (!id) viewAll(['files', 'updates', 'closed'].includes(which) ? which : 'folders')
     jump(id)
   }
   const bench = (id, request = {}) => {
@@ -196,6 +200,8 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
   const browse = (name = '') => {
     search('')
     group(name)
+    folderReturn.current = null
+    setDirectory((prev) => ({ ...prev, role: '' }))
     visit('')
   }
   const directoryDrop = useEffectEvent(async (e) => {
@@ -365,18 +371,19 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
       return ''
     return '/presentation-coach/#deck=' + encodeURIComponent(p.coach)
   }
-  const act = (item, action) => {
+  const act = (item, action, showOn = '') => {
     if (action === 'edit') return show({ type: 'edit', item })
     if (action === 'start' && rehearsalFor(item) && openTool(rehearsalFor(item))) return true
     if (action === 'start' && d.timer)
       return notify('計測中の作業をいったん止めるか、候補をタスクに残せます。')
-    set((prev) => takeAction(prev, item, action))
+    const now = Date.now()
+    set((prev) => takeAction(prev, item, action, now, showOn))
     if (action === 'start') window.scrollTo(0, 0)
     else
       notify(
         {
           hide: '候補から外しました',
-          later: '明日、もう一度表示します',
+          later: (showOn ? dateText(showOn) : '明日') + 'にもう一度表示します',
           keep: 'タスクに残しました',
           finish: '完了にしてログに残しました',
           restore: '表示設定を戻しました',
@@ -432,6 +439,11 @@ export function useDesk({ jump, open, selected, task, done, notes, reviews, star
     overview,
     viewAll,
     browse,
+    directory,
+    setDirectory,
+    folderReturn,
+    preparation,
+    setPreparation,
     section,
     group,
     query,
@@ -470,6 +482,7 @@ export function DeskModals({ s }) {
       />
     )
   if (x.type === 'edit') return <EditSuggestion item={x.item} act={act} close={close} />
+  if (x.type === 'defer') return <DeferDialog s={s} item={x.item} close={close} />
   if (x.type === 'milestone') return <MilestoneBox entry={x} close={close} />
   return null
 }
@@ -608,9 +621,65 @@ export function Extras({ row }) {
     </>
   )
 }
+function ActionGroup({ children, label, icon, more = false, className = '' }) {
+  const [open, setOpen] = useState(false)
+  const button = useRef(null)
+  const root = useRef(null)
+  const id = useId()
+  useEffect(() => {
+    if (!open) return
+    function outside(e) {
+      if (!root.current?.contains(e.target)) setOpen(false)
+    }
+    function escape(e) {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        button.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+  return (
+    <div className={'action-group ' + className} ref={root}>
+      <Btn
+        variant={more ? 'ghost icon' : 'primary'}
+        className="action-trigger"
+        ref={button}
+        icon={icon}
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+      >
+        {!more && label}
+      </Btn>
+      <div
+        className="row action-list"
+        role="group"
+        aria-label={label}
+        id={id}
+        onClickCapture={(e) => {
+          if (open && e.target.closest('button')) {
+            button.current?.focus({ preventScroll: true })
+            setOpen(false)
+          }
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
 function IntakeActions({ s, add = false }) {
   return (
-    <div className="row intake-buttons">
+    <ActionGroup className="intake-buttons" label="追加" icon={Plus}>
       {add && (
         <Btn variant="ghost" icon={FolderPlus} onClick={() => s.open('projects')}>
           フォルダを作る
@@ -630,9 +699,11 @@ function IntakeActions({ s, add = false }) {
           title="フォルダごと取り込む"
           aria-label="フォルダごと取り込む"
           onClick={() => s.show({ type: 'tree', pid: s.pid })}
-        />
+        >
+          <span className="intake-label">フォルダごと取り込む</span>
+        </Btn>
       </div>
-    </div>
+    </ActionGroup>
   )
 }
 function ConnectBtn({ s, small = false }) {
@@ -681,7 +752,7 @@ function Tabs({ value, set, items, label }) {
     </nav>
   )
 }
-function Folders({ s, rows, list = false }) {
+function Folders({ s, rows, list = false, activity }) {
   return (
     <div className={list ? 'file-table' : 'folders-shelf'}>
       {rows.map((p) => {
@@ -690,6 +761,7 @@ function Folders({ s, rows, list = false }) {
         const linked = s.live.filesFor(p.id).length
         const checks = s.items.filter((x) => x.pid === p.id).length
         const active = s.d.tasks.filter((t) => t.pid === p.id && !t.done).length
+        const next = activity?.get(p.id)?.next
         const color = shade(p, s.d.projects.indexOf(p))
         const info = [
           files.length + linked ? files.length + linked + '件の資料' : '',
@@ -727,6 +799,11 @@ function Folders({ s, rows, list = false }) {
                 </span>
               )}
               <span className="folder-stats">
+                {next && s.directory.order === 'date' && (
+                  <time dateTime={next.day}>
+                    {next.day < s.b.today ? '期間中' : dateText(next.day)}　
+                  </time>
+                )}
                 {info.length
                   ? info.join('　')
                   : p.due
@@ -878,9 +955,7 @@ function Suggestion({ s, item: x, folder }) {
             <Check size={14} />
             済み
           </button>
-          <button onClick={() => s.act(x, 'later')} title="明日まで候補を隠す">
-            明日
-          </button>
+          <DeferButton s={s} item={x} />
           <button onClick={() => s.act(x, 'hide')} title="候補から外す">
             不要
           </button>
@@ -891,7 +966,11 @@ function Suggestion({ s, item: x, folder }) {
 }
 function Decisions({ s, pid }) {
   const rows = (s.d.rules || [])
-    .filter((x) => (!pid || x.pid === pid) && (!x.until || x.until > s.b.today))
+    .filter(
+      (x) =>
+        (!pid || x.pid === pid) &&
+        (!x.until || (x.until > s.b.today && !s.items.some((item) => item.key === x.key))),
+    )
     .reverse()
   if (!rows.length) return null
   return (
@@ -1114,7 +1193,6 @@ export function Home({ s, weekPanel, budget, setBudget }) {
             paint={shade}
             decisions={<Decisions s={s} />}
           />
-          <NextTalk s={s} />
           <section>
             <HeadingRow title="研究フォルダ" count={s.d.projects.length}>
               <div className="row">
@@ -1435,6 +1513,16 @@ function Details({ s, p }) {
 function Folder({ s, p }) {
   const filter = (x) => x.pid === p.id
   const tab = s.startTab
+  const origin = tab === 'work' && s.deskRequest
+  const back = origin?.fromHome
+    ? ['今日に戻る', () => s.go('today')]
+    : origin?.fromBrief
+      ? ['概要に戻る', () => s.visit(p.id)]
+      : origin?.fromPlan
+        ? ['予定に戻る', () => s.go('calendar')]
+        : s.overview === 'updates'
+          ? ['研究の更新', () => s.visit('', 'updates')]
+          : ['研究フォルダ', () => s.visit('', s.overview === 'closed' ? 'closed' : 'folders')]
   const projected = s.live.forProject(p)
   const news = s.live.inFolder.get(p.id) || []
   const dossierCount = s.live.filesFor(p.id).length
@@ -1457,30 +1545,17 @@ function Folder({ s, p }) {
       style={{ '--ink': color[1], '--fold': color[2] }}
     >
       <div className="between crumbs">
-        <button
-          className="text-skip"
-          onClick={() =>
-            tab === 'work' && s.deskRequest?.fromPlan
-              ? s.go('calendar')
-              : s.overview === 'updates'
-                ? s.visit('', 'updates')
-                : s.visit('')
-          }
-        >
+        <button className="text-skip" onClick={back[1]}>
           <ArrowLeft size={15} />
-          {tab === 'work' && s.deskRequest?.fromPlan
-            ? '予定に戻る'
-            : s.overview === 'updates'
-              ? '研究の更新'
-              : '研究フォルダ'}
+          {back[0]}
         </button>
         {!!p.group && (
           <button className="crumb-parent" onClick={() => s.browse(groupOf(p))}>
             <ChevronRight size={14} />
-            {p.group}
+            <span>{p.group}</span>
           </button>
         )}
-        <div className="row">
+        <ActionGroup label="フォルダの操作" icon={Ellipsis} more>
           {s.b.finder.available && p.localId && s.b.finder.projects.includes(p.localId) && (
             <Btn
               variant="small ghost"
@@ -1500,7 +1575,7 @@ function Folder({ s, p }) {
           <Btn variant="small ghost" icon={Pencil} onClick={() => s.open('projects', p)}>
             フォルダを編集
           </Btn>
-        </div>
+        </ActionGroup>
       </div>
       <header className="desk-intro">
         <div className="folder-name">
@@ -1686,7 +1761,7 @@ export function Projects({ s }) {
               s={s}
               rows={rows}
               paint={shade}
-              grid={(members) => <Folders s={s} rows={members} />}
+              grid={(members, activity) => <Folders s={s} rows={members} activity={activity} />}
             />
           )}
           <div className="between">

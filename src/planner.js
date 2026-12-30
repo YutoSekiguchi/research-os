@@ -77,6 +77,16 @@ const range = (x) => {
   return m && validClock(m[1]) ? { start: m[1], end: validClock(m[2]) ? m[2] : '' } : {}
 }
 const toMinutes = (clock) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+// A due task remains actionable after its due time. Only scheduled intervals
+// with a known end can be removed from the next-event display during the day.
+export function stillAhead(row, today, now = new Date()) {
+  const last = row.endDay || row.day
+  if (row.done || row.superseded || row.hidden || !last || last < today) return false
+  if (last > today || !['event', 'slot'].includes(row.kind)) return true
+  const { start, end } = range(row)
+  if (!end || (row.day === last && end <= start)) return true
+  return toMinutes(end) > now.getHours() * 60 + now.getMinutes()
+}
 export const clockAt = (n) =>
   [Math.floor(n / 60), n % 60].map((v) => String(v).padStart(2, '0')).join(':')
 const nextStart = (now) => Math.ceil((now.getHours() * 60 + now.getMinutes() + 1) / 5) * 5
@@ -429,6 +439,7 @@ export function planningRows(data, live) {
   for (const ref of [
     ...data.tasks.filter((x) => !x.done).map((task) => ({ task })),
     ...live.items.map((suggestion) => ({ suggestion })),
+    ...(live.paused || []).map((suggestion) => ({ suggestion, paused: true })),
   ]) {
     const item = ref.task || ref.suggestion
     if (!validDay(item.due)) continue
@@ -446,19 +457,19 @@ export function planningRows(data, live) {
             x.projects.some((y) => y.id === item.pid),
         ))
     if (source && source.day === item.due && source.projects.some((y) => y.id === item.pid)) {
-      source.work.push(ref)
+      if (!ref.paused) source.work.push(ref)
       continue
     }
     rows.push({
       id: ref.task ? 'task/' + item.id : 'hint/' + item.key,
       kind: 'task',
       source: 'folder',
-      tag: ref.task ? 'タスク' : '確認候補',
+      tag: ref.task ? 'タスク' : ref.paused ? '保留中の候補' : '確認候補',
       day: item.due,
       title: item.title,
       projects: p ? [p] : [],
       time: item.liveTime || item.follow?.time || '',
-      work: [ref],
+      work: ref.paused ? [] : [ref],
       url: item.url || item.link,
       record: item.record || item.fromRecord,
     })
