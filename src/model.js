@@ -82,6 +82,19 @@ export const demo = {
       title: '結果のグラフを統一した。次は、経路の話からペンの話へ自然につなぐ練習をする。',
       at: new Date().toISOString(),
     },
+    ...[
+      ['b', -1, 30, '分析対象に含める提出の条件を整理した。'],
+      ['a', -2, 35, '導入、実験、結果の順にスライドを並べた。'],
+      ['b', -2, 15, '分類の判断が分かれた例を集めた。'],
+      ['c', -4, 20, '軌道を比較する2つの方法をスケッチした。'],
+      ['a', -5, 30, '発表用のグラフを作成した。'],
+    ].map(([pid, days, minutes, title], i) => ({
+      id: 'example-' + i,
+      pid,
+      title,
+      seconds: minutes * 60,
+      at: new Date(localDay(days) + (i === 2 ? 'T10:30' : 'T13:00')).toISOString(),
+    })),
   ],
   reviews: [
     {
@@ -283,4 +296,38 @@ export function planImport(text, tasks, pid, defaultDue = '') {
     if (rows.length > 200) throw Error('一度に追加できるタスクは200件までです。')
   }
   return { rows, mode, duplicate, completed }
+}
+
+// Use calendar dates in the current time zone, even when notes are saved as UTC timestamps.
+export function logWeek(notes, offset = 0, now = new Date()) {
+  const days = Array.from({ length: 7 }, (_, i) => ({
+    day: localDay(offset * 7 + i - 6, now),
+    count: 0,
+    seconds: 0,
+  }))
+  const daily = new Map(days.map((row) => [row.day, row]))
+  let timed = 0
+  for (const note of notes) {
+    const row = daily.get(localDay(0, new Date(note.at)))
+    if (!row) continue
+    row.count += 1
+    if (Number.isFinite(note.seconds) && note.seconds >= 0) {
+      timed++
+      row.seconds += note.seconds
+    }
+  }
+  return {
+    days,
+    timed,
+    seconds: days.reduce((sum, row) => sum + row.seconds, 0),
+    total: days.reduce((sum, row) => sum + row.count, 0),
+  }
+}
+export function duration(seconds) {
+  const t = Math.max(0, Math.round(seconds))
+  const hours = Math.floor(t / 3600),
+    minutes = Math.floor(t / 60) % 60
+  return [hours && hours + '時間', minutes && minutes + '分', (t % 60 || !t) && (t % 60) + '秒']
+    .filter(Boolean)
+    .join('')
 }

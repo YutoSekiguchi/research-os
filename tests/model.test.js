@@ -76,3 +76,22 @@ test('Markdown import uses only unchecked tasks and avoids duplicate project wor
   assert.throws(() => planImport('タスク（2027-02-29）', [], 'b'))
   assert.throws(() => planImport('a'.repeat(501), [], 'a'))
 })
+
+import { logWeek, duration } from '../src/model.js'
+test('seven days ending today separate ordinary notes from actual timed logs', () => {
+  const end = new Date(2026, 0, 3, 12)
+  const notes = [
+    { at: new Date(2025, 11, 27, 23, 55).toISOString(), seconds: 420 },
+    { at: new Date(2025, 11, 28, 0, 5).toISOString(), seconds: 3600 },
+    { at: new Date(2026, 0, 3, 2).toISOString() },
+    { at: end.toISOString(), seconds: 65 },
+  ]
+  const w = logWeek(notes, 0, end)
+  assert.equal(w.days[0].day, '2025-12-28')
+  assert.equal(w.days[6].count, 2)
+  assert.equal(w.total, 3)
+  assert.equal(w.timed, 2)
+  assert.equal(duration(w.seconds), '1時間1分5秒')
+  assert.equal(duration(logWeek(notes, -1, end).seconds), '7分')
+  assert.equal(duration(logWeek([], 0, end).seconds), '0秒')
+})

@@ -1,5 +1,16 @@
 import React, { useEffectEvent, useState, useEffect, useRef, useContext, createContext } from 'react'
+import { createPortal } from 'react-dom'
 import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronsUpDown,
+  Sun,
+  Moon,
+  CircleHelp,
+  ArrowUp,
+  ChevronDown,
+  CheckCircle2,
+  SearchX,
   Database,
   ArrowUpRight,
   Check,
@@ -23,7 +34,99 @@ import { readSlot, writeSlot, pack, derive, unlock, protectedFile, openProtected
 import { OfflineSettings, NetworkNote } from './offline'
 import FileLanding, { receivers } from './drop'
 import './style.css'
+import './shell.css'
 const Context = createContext()
+const tooltip = (label) => ({ title: label, 'aria-label': label })
+const sideKey = cfg.name + ':rail'
+const preferredSide = () => {
+  try {
+    return localStorage.getItem(sideKey) === 'closed'
+  } catch {
+    return false
+  }
+}
+const platformKey =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl'
+function Appearance({ theme, setTheme }) {
+  const [night, setNight] = useState(() => matchMedia('(prefers-color-scheme:dark)').matches)
+  useEffect(() => {
+    const mq = matchMedia('(prefers-color-scheme:dark)')
+    const change = (e) => setNight(e.matches)
+    mq.addEventListener('change', change)
+    return () => mq.removeEventListener('change', change)
+  }, [])
+  const dark = theme === 'dark' || (theme === 'auto' && night)
+  return (
+    <Btn
+      variant="ghost icon appearance"
+      icon={dark ? Sun : Moon}
+      {...tooltip(dark ? 'ライト表示に切り替え' : 'ダーク表示に切り替え')}
+      onClick={() => setTheme(dark ? 'light' : 'dark')}
+    />
+  )
+}
+function ScrollTop() {
+  const [show, setShow] = useState(false)
+  useEffect(() => {
+    const toggle = () => setShow(window.scrollY > Math.max(460, innerHeight * 0.78))
+    toggle()
+    window.addEventListener('scroll', toggle, { passive: true })
+    return () => window.removeEventListener('scroll', toggle)
+  }, [])
+  return (
+    show && (
+      <Btn
+        icon={ArrowUp}
+        variant="icon return-top"
+        {...tooltip('ページの先頭へ')}
+        onClick={() => {
+          window.scrollTo({
+            top: 0,
+            behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth',
+          })
+          document.getElementById('content')?.focus({ preventScroll: true })
+        }}
+      />
+    )
+  )
+}
+export function Shortcuts({ title, items, icon: Icon, more }) {
+  const host = useContext(Context).host
+  if (!host || !items.length) return null
+  return createPortal(
+    <section className="rail-links">
+      <div className="between">
+        <h2>{title}</h2>
+        {more && (
+          <button className="see-all" {...tooltip(title + 'の一覧へ')} onClick={more}>
+            <ArrowRight size={15} />
+          </button>
+        )}
+      </div>
+      {items.slice(0, 4).map(({ label, action, selected, color, img, detail }, i) => (
+        <button
+          key={i}
+          className={'shortcut' + (selected ? ' current' : '')}
+          title={[label, detail].filter(Boolean).join(' ・ ')}
+          aria-label={title + 'から「' + label + '」を開く'}
+          onClick={action}
+        >
+          {img ? (
+            <img src={img} alt="" width={19} height={19} />
+          ) : Icon ? (
+            <Icon size={15} />
+          ) : (
+            <i style={{ '--mark': color || 'var(--accent)' }} />
+          )}
+          <span>{label}</span>
+          {detail && <small>{detail}</small>}
+        </button>
+      ))}
+    </section>,
+    host,
+  )
+}
+
 const names = [
   '締切・査読・作業ログ',
   '文献検索と原稿の照合',
@@ -84,7 +187,7 @@ function Finder({ nav, go, close, registry, apps }) {
   }
   return (
     <Dialog title="クイック移動" close={close}>
-      <div className="search">
+      <div className="search command-input">
         <Search size={17} />
         <input
           data-focus
@@ -127,9 +230,15 @@ function Finder({ nav, go, close, registry, apps }) {
             <small>{type}</small>
           </button>
         ))}
-        {!list.length && <p className="muted">見つかりません。語句を短くしてみてください。</p>}
+        {!list.length && (
+          <div className="blank" role="status">
+            <SearchX size={26} />
+            <b>見つかりませんでした</b>
+            <p className="muted">語句を短くしてみてください。</p>
+          </div>
+        )}
       </div>
-      <small>↑ ↓ で移動 ・ Enter で開く ・ Esc で閉じる</small>
+      <small className="desktop">↑ ↓ で移動 ・ Enter で開く ・ Esc で閉じる</small>
     </Dialog>
   )
 }
@@ -170,10 +279,20 @@ export function Section({ title, children, actions, className = '', id }) {
     </section>
   )
 }
-export function Blank({ icon: Icon = FolderOpen, title = 'まだデータがありません', note, children }) {
+export function Blank({
+  welcome = false,
+  icon: Icon = FolderOpen,
+  title = 'まだデータがありません',
+  note,
+  children,
+}) {
   return (
-    <div className="blank">
-      <Icon size={32} strokeWidth={1.6} />
+    <div className={welcome ? 'blank welcome' : 'blank'}>
+      {welcome ? (
+        <img width="240" height="128" alt="" src={'./suite/art-' + cfg.name + '.svg'} />
+      ) : (
+        <Icon size={32} strokeWidth={1.6} />
+      )}
       <h3>{title}</h3>
       {note && <p className="muted">{note}</p>}
       {children}
@@ -470,6 +589,8 @@ export function PageHelp({ items }) {
 }
 export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
   const [store, setStore] = useState(null),
+    [compact, setCompact] = useState(preferredSide),
+    [host, setHost] = useState(null),
     [page, setPage] = useState(nav[0][0]),
     [modal, setModal] = useState(''),
     [note, setNote] = useState(null),
@@ -595,6 +716,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
   }
   const initialize = useEffectEvent(() => {
     document.documentElement.style.setProperty('--brand', cfg.color)
+    document.documentElement.dataset.product = cfg.name
     let slot = 'demo'
     try {
       if (localStorage.getItem(cfg.name + ':active') === 'personal') slot = 'personal'
@@ -761,6 +883,13 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       onClick={revert}
     />
   )
+  const flipRail = () => {
+    const next = !compact
+    setCompact(next)
+    try {
+      localStorage.setItem(sideKey, next ? 'closed' : 'open')
+    } catch {}
+  }
   const display = mem ? '一時モード' : personal ? '自分用' : 'デモ'
   const start = () => switchTo('personal')
   const themePicker = (
@@ -785,6 +914,7 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
         go,
         registry,
         drafts,
+        host,
         data: store?.data,
         set,
         notify,
@@ -796,35 +926,70 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
       }}
     >
       {store && !locked ? (
-        <div className="layout">
+        <div className={'layout' + (compact ? ' folded' : '')} data-page={page}>
           <a className="skip" href="#content">
             本文へ移動
           </a>
-          <aside className="rail">
-            <button className="brand" onClick={() => go(nav[0][0])}>
+
+          <aside className="rail" id="navigation" aria-label="ワークスペース">
+            <button className="brand" {...tooltip('アプリ一覧')} onClick={() => setModal('apps')}>
               <img width="34" height="34" src="./icon.svg" alt="" />
               <span>{cfg.title}</span>
+              <ChevronsUpDown size={16} />
             </button>
+            <div className="rail-body">
+              <nav className="nav" aria-label="メイン">
+                {nav.map(([id, label, I]) => (
+                  <button
+                    title={label}
+                    key={id}
+                    aria-label={label}
+                    aria-current={page === id ? 'page' : undefined}
+                    onClick={() => go(id)}
+                  >
+                    <I size={19} strokeWidth={page === id ? 2.15 : 1.8} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </nav>
+              <div ref={setHost} className="rail-slot" />
+            </div>
             <div className="rail-tools">
-              <Btn icon={BookOpen} variant="ghost" onClick={() => setModal('guide')}>
-                使い方
+              <Btn
+                icon={CircleHelp}
+                title="使い方"
+                aria-label="使い方"
+                variant="ghost"
+                onClick={() => setModal('guide')}
+              >
+                <span>使い方</span>
               </Btn>
-              <Btn variant="ghost" icon={LayoutGrid} onClick={() => setModal('apps')}>
-                アプリ一覧
+              <Btn
+                variant="ghost"
+                title="アプリを切り替え"
+                aria-label="アプリを切り替え"
+                icon={LayoutGrid}
+                onClick={() => setModal('apps')}
+              >
+                <span>アプリ一覧</span>
               </Btn>
             </div>
             <div className="mode-box">
-              <div className="row">
+              <div className="mode-info">
                 <Tag>{display}</Tag>
-                {store.secret && <Lock size={14} />}
-                <small>{mem ? '保存なし' : status || 'このブラウザ'}</small>
+                <small role="status" className={status === '未保存' ? 'red' : ''}>
+                  {mem ? '保存なし' : status || 'このブラウザ'}
+                </small>
+                {store.secret && <Lock size={13} />}
+                {!store.secret && status === '保存済み' && <CheckCircle2 size={14} />}
               </div>
               {!personal ? (
-                <Btn variant="primary" icon={ArrowRight} onClick={start}>
-                  自分用に切り替え
+                <Btn variant="soft" onClick={start}>
+                  自分用に切り替え <ArrowRight size={15} />
                 </Btn>
               ) : (
                 <Btn
+                  variant="soft"
                   icon={store.secret ? Lock : Database}
                   onClick={() => (store.secret ? switchTo('demo') : setModal('data'))}
                 >
@@ -833,27 +998,38 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
               )}
             </div>
           </aside>
-          <nav className="nav" aria-label="メイン">
-            {nav.map(([id, label, I]) => (
-              <button key={id} aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
-                <I size={19} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
           <div className="stage">
             <div className="topbar">
-              <button className="mini-brand" onClick={() => setModal('apps')}>
+              <button className="mini-brand" {...tooltip('アプリ一覧')} onClick={() => setModal('apps')}>
                 <img src="./icon.svg" width="28" height="28" alt="" />
                 <span>{cfg.title}</span>
+                <ChevronDown size={13} />
               </button>
-              <div className="crumb">
-                <span>{cfg.title}</span>
-                <ChevronRight size={14} />
-                {nav.find((x) => x[0] === page)?.[1]}
+              <div className="desk-find">
+                <Btn
+                  variant="ghost icon"
+                  icon={compact ? PanelLeftOpen : PanelLeftClose}
+                  {...tooltip(compact ? 'サイドバーを開く' : 'サイドバーをたたむ')}
+                  aria-controls="navigation"
+                  aria-expanded={!compact}
+                  onClick={flipRail}
+                />
+                <button
+                  className="find-field"
+                  aria-label="クイック移動"
+                  onClick={() => setModal('find')}
+                >
+                  <Search size={17} />
+                  <span>画面や記録を検索</span>
+                  <kbd>{platformKey} K</kbd>
+                </button>
               </div>
-              <div className="row tight">
-                <button className="small-mode" onClick={() => (personal ? setModal('data') : start())}>
+              <div className="row tight util">
+                <button
+                  className="small-mode"
+                  title={personal ? 'データ管理' : '自分用に切り替え'}
+                  onClick={() => (personal ? setModal('data') : start())}
+                >
                   {personal ? '自分用' : mem ? '一時' : 'デモ'} <ChevronRight size={11} />
                 </button>
                 <Btn
@@ -861,28 +1037,22 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
                   icon={Search}
                   aria-label="クイック移動"
                   onClick={() => setModal('find')}
-                >
-                  <span className="desktop">
-                    検索　<kbd>⌘ K</kbd>
-                  </span>
-                </Btn>
-                {undoButton}
-                <Btn
-                  variant="ghost icon help-mobile"
-                  icon={BookOpen}
-                  aria-label="使い方"
-                  onClick={() => setModal('guide')}
                 />
+                {undoButton}
+                <Appearance theme={theme} setTheme={setTheme} />
+                <span role="presentation" className="tool-divider" />
                 <Btn
                   icon={Database}
-                  variant="ghost"
+                  variant="ghost data-btn"
+                  title="データ管理"
                   aria-label="データ管理"
                   onClick={() => setModal('data')}
                 >
-                  <span className="desktop">データ</span>
+                  <span className="desktop">データ管理</span>
                 </Btn>
               </div>
             </div>
+            <ScrollTop />
             <main tabIndex="-1" id="content" ref={main}>
               <NetworkNote />
               {fatal && (
@@ -918,9 +1088,10 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <div className="notice">
             <b>すばやく操作</b>
             <p>
-              ファイルは読み込みボタンのある画面へ直接ドロップできます。検索ボタンか ⌘ K（Ctrl
-              K）で画面や記録を探せます。入力フォームは ⌘ Enter（Ctrl
-              Enter）でも保存できます。上部の戻る矢印で直前の変更を取り消せます。
+              検索ボタンで画面名や保存した記録を探せます。上部の戻る矢印で直前の変更を取り消せます。パソコンでは左上のボタンでメニューをたためます。読み込みボタンがある画面にはファイルを直接ドロップできます。
+            </p>
+            <p className="desktop">
+              <kbd>{platformKey} K</kbd> 検索　<kbd>{platformKey} Enter</kbd> フォームを保存
             </p>
           </div>
           <div className="notice">{privacy} デモには架空の例を使用しています。</div>
@@ -937,7 +1108,8 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
           <div className="switch-apps">
             {cfg.apps.map(([k, t], i) => (
               <a
-                className="switch-app"
+                className={'switch-app' + (k === cfg.name ? ' current' : '')}
+                aria-current={k === cfg.name ? 'page' : undefined}
                 key={k}
                 href={'https://yutosekiguchi.github.io/' + k + '/'}
                 target="_blank"
@@ -983,9 +1155,15 @@ export function Workspace({ App, demo, empty, nav, validate, guide, privacy }) {
             name="username"
             value={cfg.name + '-workspace'}
           />
-          <p>
-            デモとは別に、この端末のブラウザに自動保存します。ブラウザのサイトデータを消すと記録も消えます。
-          </p>
+          <div data-focus tabIndex={-1} className="space-intro">
+            <img src={'./suite/art-' + cfg.name + '.svg'} width={126} height={67} alt="" />
+            <div>
+              <b>{cfg.title}</b>
+              <p>
+                デモはそのまま残り、自分用の記録はこのブラウザに保存されます。ブラウザのサイトデータを消すと記録も消えます。
+              </p>
+            </div>
+          </div>
           <Field
             label="保存データの暗号化（任意）"
             hint="空欄なら暗号化なし。同じサイト内の他のページから読める可能性があります。"

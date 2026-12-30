@@ -1,4 +1,5 @@
 import {
+  Shortcuts,
   useFinder,
   FileBtn,
   Boundary,
@@ -36,6 +37,12 @@ import {
 import './app.css'
 import {
   Sun,
+  Sunrise,
+  ListChecks,
+  Flag,
+  Hourglass,
+  CalendarClock,
+  Folder,
   Layers3,
   Check,
   CalendarDays,
@@ -70,6 +77,8 @@ import {
   elapsed,
   flipTimer,
   writeSession,
+  duration,
+  logWeek,
 } from './model.js'
 const nav = [
   ['today', '今日', Sun],
@@ -252,6 +261,108 @@ function BatchTasks({ source, defaultProject, add, close }) {
     </Dialog>
   )
 }
+function Activity({ items, render }) {
+  const [offset, setOffset] = useState(0)
+  const [date, setDate] = useState('')
+  const [limit, setLimit] = useState(15)
+  const { days, total, timed, seconds } = logWeek(items, offset)
+  const peak = Math.max(1, ...days.map((t) => t.count))
+  const subset = date
+    ? items.filter((x) => localDay(0, new Date(x.at)) === date)
+    : offset
+      ? items.filter((x) => days.some((t) => localDay(0, new Date(x.at)) === t.day))
+      : items
+  function move(n) {
+    setDate('')
+    setLimit(15)
+    setOffset(n)
+  }
+  return (
+    <>
+      <div className="workweek">
+        <div className="week-overview">
+          <div className="between">
+            <h2>{offset ? dateText(days[0].day) + ' から' : '直近7日間'}</h2>
+            <div className="row tight">
+              <Btn
+                icon={ChevronLeft}
+                aria-label="ログを7日前へ"
+                title="ログを7日前へ"
+                variant="ghost icon"
+                onClick={() => move(offset - 1)}
+              />
+              <Btn
+                icon={ChevronRight}
+                aria-label="ログを7日後へ"
+                title="ログを7日後へ"
+                variant="ghost icon"
+                disabled={!offset}
+                onClick={() => move(offset + 1)}
+              />
+            </div>
+          </div>
+          <div className="row">
+            <div>
+              <small>
+                <BookOpen size={14} /> 記録
+              </small>
+              <b>{total}件</b>
+            </div>
+            <div>
+              <small>
+                <Timer size={14} /> 計測時間
+              </small>
+              <b>{timed ? duration(seconds) : '計測なし'}</b>
+            </div>
+          </div>
+        </div>
+        <div className="day-bars" aria-label="日ごとの記録数" role="group">
+          {days.map((t) => (
+            <button
+              key={t.day}
+              aria-label={dateText(t.day) + 'の記録 ' + t.count + '件'}
+              title={dateText(t.day) + ' ・ ' + t.count + '件'}
+              aria-pressed={date === t.day}
+              onClick={() => {
+                setDate(date === t.day ? '' : t.day)
+                setLimit(15)
+              }}
+            >
+              <span>{t.count || '–'}</span>
+              <span className="log-bar">
+                <i style={{ height: (t.count / peak) * 100 + '%' }} />
+              </span>
+              <small>
+                {Number(t.day.slice(5, 7))}/{Number(t.day.slice(-2))}
+              </small>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="between">
+        <h2>
+          {date ? dateText(date) : offset ? 'この7日間の記録' : 'すべての記録'}{' '}
+          <small>{subset.length}件</small>
+        </h2>
+        {(date || offset !== 0) && (
+          <Btn variant="small" onClick={() => move(0)}>
+            全期間に戻す
+          </Btn>
+        )}
+      </div>
+      {subset.length ? (
+        render(subset.slice(0, limit))
+      ) : (
+        <p className="muted">この条件の記録はありません。</p>
+      )}
+      {subset.length > limit && (
+        <Btn variant="soft block" onClick={() => setLimit(limit + 20)}>
+          さらに表示（残り{subset.length - limit}件）
+        </Btn>
+      )}
+    </>
+  )
+}
 function App() {
   const { page, go, data: d, set, notify } = useApp(),
     [filter, setFilter] = useState(''),
@@ -267,6 +378,10 @@ function App() {
   const project = (id) => d.projects.find((p) => p.id === id)
   const selected = project(detail)
   const active = d.projects.filter((p) => p.phase !== '完了')
+  const [shown, setShown] = useState(6)
+  const colors = ['#129379', '#407cc3', '#c46a32', '#8f58c2', '#ba4778', '#247e88']
+  const markers = new Map(d.projects.map((p, i) => [p.id, colors[i % colors.length]]))
+  const marker = (id) => ({ '--project': markers.get(id) || 'var(--accent)' })
   const [batch, setBatch] = useState(null)
   const loadTasks = (dropOnly = false) => (
     <FileBtn
@@ -448,6 +563,7 @@ function App() {
     if (k === 'tasks' && page === 'today') {
       setBudget(0)
       setDay('')
+      setWeek(0)
     }
     if (k === 'projects' && page === 'projects') setDetail(obj.id)
     if (k !== 'projects' && filter && obj.pid !== filter) setFilter('')
@@ -474,7 +590,7 @@ function App() {
   }
   function task(t) {
     return (
-      <div className="row nowrap taskrow" key={t.id}>
+      <div className="row nowrap taskrow" key={t.id} style={marker(t.pid)}>
         <button
           className={'task-check ' + (t.done ? 'done' : '')}
           aria-label={t.title + (t.done ? 'を未完了に戻す' : 'を完了')}
@@ -486,8 +602,13 @@ function App() {
           <button className="task-name" onClick={() => open('tasks', t)}>
             {t.star && <Star size={14} className="amber" fill="currentColor" />} {t.title}
           </button>
-          <small>
-            {project(t.pid)?.title} ・ {t.minutes}分{t.due ? ' ・ ' + dateText(t.due) : ''}
+          <small className="task-byline">
+            <span>
+              <i className="p-dot" />
+              {project(t.pid)?.title}
+            </span>
+            <span>{t.minutes}分</span>
+            {t.due && <time dateTime={t.due}>{dateText(t.due)}</time>}
           </small>
         </div>
         {!t.done && !focus && (
@@ -561,6 +682,7 @@ function App() {
   )
   const start = (
     <Blank
+      welcome
       title="最初の研究を登録しましょう"
       note="研究名だけでも始められます。目標と締切は後から編集できます。"
     >
@@ -577,10 +699,13 @@ function App() {
     rows.length ? (
       <div className="list">
         {rows.map((r) => (
-          <article key={r.id}>
+          <article key={r.id} className="note-entry" style={marker(r.pid)}>
             <div className="between">
               <small>
-                {dateText(r.at)} ・ {project(r.pid)?.title}
+                <i className="p-dot" />
+                {dateText(r.at)}{' '}
+                {new Date(r.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })} ・{' '}
+                {project(r.pid)?.title}
               </small>
               <Btn icon={Pencil} variant="ghost small" onClick={() => open('notes', r)}>
                 編集
@@ -597,16 +722,14 @@ function App() {
     const tasks = d.tasks.filter((t) => t.pid === p.id)
     const n = tasks.filter((t) => t.done).length
     return (
-      <div className="stack compact">
+      <div className="stack compact p-progress" style={marker(p.id)}>
         <div className="between">
           <small>
             {p.venue || '投稿先未定'} ・ {dateText(p.due)}
           </small>
-          <small>
-            {n}/{tasks.length} 完了
-          </small>
+          <small>{tasks.length ? n + ' / ' + tasks.length + ' 完了' : 'タスク未登録'}</small>
         </div>
-        <Meter value={n} max={tasks.length} />
+        <Meter value={n} max={tasks.length} label={p.title + ' の進捗'} />
       </div>
     )
   }
@@ -641,7 +764,17 @@ function App() {
     },
     (_, i) => localDay(week * 7 + i),
   )
-  const filtered = pending.filter((t) => !day || day === t.due)
+  const byDay = new Map()
+  for (const t of pending) {
+    if (!byDay.has(t.due)) byDay.set(t.due, [])
+    byDay.get(t.due).push(t)
+  }
+  const filtered = day
+    ? byDay.get(day) || []
+    : week
+      ? pending.filter((t) => dates.includes(t.due))
+      : pending
+  useEffect(() => setShown(6), [week, day, page])
   const jump = (id) => {
     if (page !== 'projects') {
       go('projects')
@@ -676,6 +809,19 @@ function App() {
   ])
   return (
     <>
+      <Shortcuts
+        title="進行中の研究"
+        items={active.map((p) => ({
+          label: p.title,
+          action: () => jump(p.id),
+          selected: p.id === detail,
+          color: markers.get(p.id),
+        }))}
+        more={() => {
+          setDetail('')
+          go('projects')
+        }}
+      />
       {page === 'today' && loadTasks(true)}
       {batch !== null && (
         <BatchTasks
@@ -774,15 +920,29 @@ function App() {
         <>
           <Heading
             title="今日の研究"
-            eyebrow={dateText(localDay())}
+            eyebrow={
+              <>
+                <Sunrise size={17} />
+                {dateText(localDay())}
+              </>
+            }
             note={
-              '進行中の研究 ' +
-              active.length +
-              '件　・　今日までのタスク ' +
-              pending.filter((t) => daysLeft(t.due) <= 0).length +
-              '件　・　査読対応 ' +
-              left.length +
-              '件'
+              d.projects.length > 0 && (
+                <span className="today-totals">
+                  <span>
+                    <Layers3 size={15} />
+                    進行中 {active.length}件
+                  </span>
+                  <span>
+                    <ListChecks size={15} />
+                    今日まで {pending.filter((t) => daysLeft(t.due) <= 0).length}件
+                  </span>
+                  <span>
+                    <MessageSquareText size={15} />
+                    査読対応 {left.length}件
+                  </span>
+                </span>
+              )
             }
           >
             {!d.projects.length ? null : (
@@ -799,16 +959,26 @@ function App() {
           ) : (
             <div className="cols">
               <div className="stack">
-                <section className="hero stack">
-                  <div className="between">
-                    <label className="row budget-select">
-                      使える時間
+                <section
+                  className={
+                    next && (next.title.length > 17 || project(next.pid)?.title.length > 21)
+                      ? 'hero next-task long-copy'
+                      : 'hero next-task'
+                  }
+                >
+                  <div className="task-heading">
+                    <span className="row tight">
+                      <Flag size={15} />
+                      {budget ? '時間内にできる作業' : '次に取り組むこと'}
+                    </span>
+                    <label className="budget-select" title="使える時間">
+                      <Hourglass size={14} aria-hidden />
                       <select
                         aria-label="使える時間"
                         value={budget}
                         onChange={(e) => setBudget(+e.target.value)}
                       >
-                        <option value={0}>指定なし</option>
+                        <option value={0}>時間指定なし</option>
                         {[15, 30, 45, 60, 90].map((n) => (
                           <option key={n} value={n}>
                             {n}分以内
@@ -816,40 +986,55 @@ function App() {
                         ))}
                       </select>
                     </label>
-                    <small>{fits.length}件が候補</small>
                   </div>
-                  <small>{budget ? '時間内に取り組める作業' : '次に取り組むこと'}</small>
+                  <div className="next-copy" aria-live="polite">
+                    {next ? (
+                      <>
+                        <h2>{next.title}</h2>
+                        <button className="open-topic" onClick={() => jump(next.pid)}>
+                          <Folder size={14} />
+                          <span>{project(next.pid)?.title}</span>
+                          <ArrowRight size={14} />
+                        </button>
+                        <div className="row next-meta">
+                          <span>
+                            <Timer size={15} />
+                            目安 {next.minutes}分
+                          </span>
+                          <span>
+                            <CalendarClock size={15} />
+                            {next.due ? '期限 ' + countdown(next.due) : '期限なし'}
+                          </span>
+                          <span>候補 {fits.length}件</span>
+                        </div>
+                      </>
+                    ) : (
+                      <h2>
+                        {pending.length
+                          ? 'この時間に収まるタスクはありません'
+                          : '予定していた作業は完了です'}
+                      </h2>
+                    )}
+                  </div>
                   {next ? (
-                    <div>
-                      <button className="open-topic" onClick={() => jump(next.pid)}>
-                        {project(next.pid)?.title}　<ArrowRight size={14} />
-                      </button>
-                      <h2>{next.title}</h2>
-                    </div>
-                  ) : (
-                    <h2>
-                      {pending.length
-                        ? 'この時間に収まるタスクはありません'
-                        : '予定していた作業は完了です'}
-                    </h2>
-                  )}
-                  {next ? (
-                    <div className="between">
-                      <div className="row">
-                        <Timer size={16} />
-                        {next.minutes}分 ・ {countdown(next.due)}
-                      </div>
-                      <div className="row tight">
-                        {!focus && (
-                          <Btn icon={Play} onClick={() => startTime(next)}>
-                            計測する
-                          </Btn>
-                        )}
-                        <Btn onClick={() => open('tasks', next)}>調整</Btn>
-                        <Btn icon={Check} onClick={() => done(next)}>
-                          完了にする
+                    <div className="row next-actions">
+                      {!focus && (
+                        <Btn icon={Play} onClick={() => startTime(next)}>
+                          計測する
                         </Btn>
-                      </div>
+                      )}
+                      <Btn icon={Check} className={focus ? '' : 'outline'} onClick={() => done(next)}>
+                        完了にする
+                      </Btn>
+                      <Btn
+                        icon={Pencil}
+                        className="adjust"
+                        onClick={() => open('tasks', next)}
+                        title="タスクを調整"
+                        aria-label="調整"
+                      >
+                        <span>調整</span>
+                      </Btn>
                     </div>
                   ) : pending.length ? (
                     <Btn onClick={() => setBudget(0)}>時間の条件を外す</Btn>
@@ -877,7 +1062,7 @@ function App() {
                           setDay('')
                         }}
                       >
-                        今日
+                        今日へ
                       </Btn>
                       <Btn
                         aria-label="次の週"
@@ -893,23 +1078,43 @@ function App() {
                 >
                   <div className="daystrip">
                     {dates.map((dt) => {
-                      const count = pending.filter((t) => t.due === dt).length
+                      const items = byDay.get(dt) || []
+                      const count = items.length
+                      const dow = new Date(dt + 'T12:00').getDay()
                       return (
                         <button
                           key={dt}
                           aria-pressed={dt === day}
                           aria-label={dateText(dt) + ' ' + count + '件'}
-                          className={(day || localDay()) === dt ? 'active' : ''}
+                          aria-current={localDay() === dt ? 'date' : undefined}
+                          className={
+                            day === dt
+                              ? 'active'
+                              : localDay() === dt
+                                ? 'today'
+                                : dow === 0
+                                  ? 'sunday'
+                                  : dow === 6
+                                    ? 'saturday'
+                                    : ''
+                          }
                           onClick={() => setDay(day === dt ? '' : dt)}
                         >
-                          <small>{'日月火水木金土'[new Date(dt + 'T12:00').getDay()]}</small>
-                          <b>{Number(dt.slice(-2))}</b>
-                          <i
-                            style={{
-                              width: Math.min(28, count * 7),
-                              opacity: count ? 1 : 0,
-                            }}
-                          />
+                          <small>{'日月火水木金土'[dow]}</small>
+                          <b>
+                            {dt.endsWith('-01') ? (
+                              <>
+                                <em>{Number(dt.slice(5, 7))}/</em>1
+                              </>
+                            ) : (
+                              Number(dt.slice(-2))
+                            )}
+                          </b>
+                          <span className="date-marks" aria-hidden>
+                            {items.slice(0, 3).map((t) => (
+                              <i key={t.id} style={marker(t.pid)} />
+                            ))}
+                          </span>
                         </button>
                       )
                     })}
@@ -920,23 +1125,37 @@ function App() {
                       margin: '16px 0',
                     }}
                   >
-                    <h3>{day ? dateText(day) : '未完了のタスク'}</h3>
+                    <h3>
+                      {day ? dateText(day) : week ? 'この7日間のタスク' : '未完了のタスク'}{' '}
+                      <small>{filtered.length}件</small>
+                    </h3>
                     <Btn variant="ghost small" onClick={() => (day ? setDay('') : go('tasks'))}>
                       {day ? '絞り込み解除' : '一覧へ'} <ArrowRight size={15} />
                     </Btn>
                   </div>
                   <div className="list">
                     {filtered.length ? (
-                      filtered.slice(0, 6).map(task)
+                      filtered.slice(0, shown).map(task)
                     ) : (
                       <p className="muted">予定はありません。</p>
                     )}
                   </div>
+                  {filtered.length > shown && (
+                    <Btn variant="soft block" onClick={() => setShown(shown + 10)}>
+                      さらに{Math.min(filtered.length - shown, 10)}件を表示
+                    </Btn>
+                  )}
                 </Section>
               </div>
               <div className="stack">
                 <Section
-                  title="研究の締切"
+                  className="due-list"
+                  title={
+                    <span className="row tight">
+                      <Flag size={17} />
+                      研究の締切
+                    </span>
+                  }
                   actions={
                     <Btn
                       variant="ghost icon"
@@ -951,9 +1170,10 @@ function App() {
                       [...active]
                         .sort((a, b) => daysLeft(a.due) - daysLeft(b.due))
                         .map((p) => (
-                          <div className="stack compact" key={p.id}>
+                          <div className="stack compact" key={p.id} style={marker(p.id)}>
                             <div className="between">
                               <button className="task-name grow" onClick={() => jump(p.id)}>
+                                <i className="p-dot" />
                                 {p.title}
                               </button>
                               {dueBadge(p.due)}
@@ -967,7 +1187,13 @@ function App() {
                   </div>
                 </Section>
                 <Section
-                  title="前回のメモ"
+                  className="resume-note"
+                  title={
+                    <span className="row tight">
+                      <NotebookPen size={17} />
+                      前回のメモ
+                    </span>
+                  }
                   actions={
                     <Btn variant="ghost small" onClick={() => go('notes')}>
                       ログ一覧
@@ -1005,12 +1231,22 @@ function App() {
               ) : (
                 <div className="cards">
                   {d.projects.map((p) => (
-                    <button key={p.id} className="panel project-tile" onClick={() => jump(p.id)}>
+                    <button
+                      key={p.id}
+                      style={marker(p.id)}
+                      className="panel project-tile"
+                      onClick={() => jump(p.id)}
+                    >
                       <div className="between">
-                        <Tag>{p.phase}</Tag>
+                        <span className="row tight">
+                          <Folder size={18} />
+                          <Tag>{p.phase}</Tag>
+                        </span>
                         {dueBadge(p.due)}
                       </div>
-                      <h2>{p.title}</h2>
+                      <h2>
+                        {p.title} <ArrowRight size={17} />
+                      </h2>
                       <p className="muted grow">{p.goal || '目標を追加しましょう'}</p>
                       {progs(p)}
                     </button>
@@ -1163,7 +1399,17 @@ function App() {
             ) : (
               <>
                 {tools}
-                {notes(d.notes.filter(test))}
+                {d.notes.length ? (
+                  <Activity items={d.notes.filter(test)} render={notes} />
+                ) : (
+                  <Blank
+                    title="最初のログを残しましょう"
+                    note="作業の結果や次に試したいことを、短く記録できます。"
+                    icon={NotebookPen}
+                  >
+                    {action('notes', 'ログを残す')}
+                  </Blank>
+                )}
               </>
             )}
           </Section>
